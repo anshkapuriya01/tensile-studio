@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tensile_core as tc;
 use tc::cloud::host::{AppCall, Status};
-use tc::cloud::{Account, Me};
+use tc::cloud::{Account, CloudUser, Gate, Me};
 
 /// The billing sheet's stages (each drives its own animation).
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +36,9 @@ pub struct CloudState {
     pub error: Option<String>,
     pub busy: bool,
     pub linking: Option<Linking>,
+    /// A link approved in a browser that the owner hasn't allowed on this Mac yet (the account asking). While set,
+    /// nothing is served and the confirmation sheet is shown. Cleared only by Allow (confirmed) or Deny (forgotten).
+    pub confirm: Option<CloudUser>,
     pub host: Option<tc::cloud::host::Host>,
     pub status: Option<Status>,
     pub allow_terminal: Arc<AtomicBool>,
@@ -59,7 +62,7 @@ pub struct CloudState {
 impl Default for CloudState {
     fn default() -> Self {
         let (app_tx, app_rx) = tokio::sync::mpsc::unbounded_channel();
-        CloudState { account: None, token: None, me: None, error: None, busy: false, linking: None, host: None, status: None,
+        CloudState { account: None, token: None, me: None, error: None, busy: false, linking: None, confirm: None, host: None, status: None,
             allow_terminal: Arc::new(AtomicBool::new(false)), app_tx, app_rx, sheet: false, billing: Billing::Offer, billing_t: 0.0, freeze: None,
             pending: vec![], pushed_at: None, was_live: HashSet::new(), generation: 0 }
     }
@@ -93,26 +96,31 @@ impl State {
         self.cloud.busy = true;
         self.bg.future(move || async move { tc::cloud::me(&token).await }, |s, r| {
             s.cloud.busy = false;
-            match r {
-                Some(Ok(me)) => { s.cloud.error = None; s.cloud.me = Some(me); }
-                Some(Err(tc::cloud::CloudError::Unlinked)) => { s.cloud_forget("This Mac was unlinked from Tensile Cloud on the website."); return; }
-                Some(Err(e)) => s.cloud.error = Some(e.to_string()),
-                None => {}
+            let Some(r) = r else { return s.cloud_sync_host() };
+            match tc::cloud::gate(&r) {
+                Gate::Forget => { s.cloud_forget("This Mac was unlinked from Tensile Cloud on the website."); return; }
+                Gate::AskOwner => {
+                    let user = r.as_ref().ok().map(|m| m.user.clone()).or_else(|| s.cloud.account.as_ref().map(|a| a.user.clone()));
+                    s.cloud.confirm = user.or(s.cloud.confirm.take());
+                }
+                Gate::Serve | Gate::Unknown => {}
             }
+            match r { Ok(me) => { s.cloud.error = None; s.cloud.me = Some(me); } Err(tc::cloud::CloudError::Unconfirmed) => {} Err(e) => s.cloud.error = Some(e.to_string()) }
             s.cloud_sync_host();
         });
     }
 
-    /// Runs the relay when remote access is on, the account is linked and the plan is active; stops it otherwise.
+    /// Runs the relay when remote access is on, the account is linked and allowed on this Mac, and the plan is active;
+    /// stops it otherwise.
     pub fn cloud_sync_host(&mut self) {
-        let want = self.settings.cloud_remote && self.cloud.account.is_some() && self.cloud.plan_active();
+        let want = self.settings.cloud_remote && self.cloud.account.is_some() && self.cloud.confirm.is_none() && self.cloud.plan_active();
         if !want {
             if let Some(h) = self.cloud.host.take() { h.stop(); }
             self.cloud.status = None;
             return;
         }
         // A connection refused for the plan waits minutes before trying again; now that the plan is active, start afresh.
-        if self.cloud.host.as_ref().is_some_and(|h| !matches!(h.status(), Status::Stopped | Status::Unlinked | Status::PlanInactive)) { return; }
+        if self.cloud.host.as_ref().is_some_and(|h| !matches!(h.status(), Status::Stopped | Status::Unlinked | Status::Unconfirmed | Status::PlanInactive)) { return; }
         if let Some(old) = self.cloud.host.take() { old.stop(); }
         let (Some(token), Some(acc)) = (self.cloud.token.clone(), self.cloud.account.clone()) else { return };
         let bg = self.bg.clone();
@@ -120,6 +128,14 @@ impl State {
         let host = tc::cloud::host::spawn(self.bg.rt.handle(), opts, self.cloud.app_tx.clone(), move |st| {
             bg.send(Box::new(move |s: &mut State| {
                 if st == Status::Unlinked { s.cloud_forget("This Mac was unlinked from Tensile Cloud."); return; }
+                if st == Status::Unconfirmed {
+                    // Linked but never allowed here (the app quit before the owner chose): ask now, serve nothing.
+                    if let Some(h) = s.cloud.host.take() { h.stop(); }
+                    s.cloud.status = None;
+                    s.cloud.confirm = s.cloud.account.as_ref().map(|a| a.user.clone()).or(s.cloud.confirm.take());
+                    s.cloud_refresh();
+                    return;
+                }
                 if st == Status::PlanInactive { s.cloud_refresh(); }
                 s.cloud.status = Some(st);
             }));
@@ -131,6 +147,7 @@ impl State {
     fn cloud_forget(&mut self, why: &str) {
         if let Some(h) = self.cloud.host.take() { h.stop(); }
         tc::cloud::forget_account();
+        self.cloud.confirm = None;
         self.cloud.account = None;
         self.cloud.token = None;
         self.cloud.me = None;
@@ -170,7 +187,8 @@ impl State {
                 Some(Ok(tc::cloud::LinkPoll::Approved { token, host, user })) => {
                     let acc = Account { host, user };
                     match tc::cloud::save_account(&token, &acc) {
-                        Ok(()) => { s.cloud.account = Some(acc); s.cloud.token = Some(token); s.cloud.linking = None; s.toast("This Mac is linked to Tensile Cloud.", false); s.cloud_refresh(); }
+                        // Not trusted yet: whoever typed the code might not be the owner. The relay waits for Allow.
+                        Ok(()) => { s.cloud.confirm = Some(acc.user.clone()); s.cloud.account = Some(acc); s.cloud.token = Some(token); s.cloud.linking = None; s.cloud_refresh(); }
                         Err(e) => { s.cloud.linking = None; s.cloud.error = Some(e); }
                     }
                 }
@@ -182,6 +200,40 @@ impl State {
                 Some(Err(e)) => { s.cloud.linking = None; s.cloud.error = Some(e.to_string()); }
                 None => s.cloud.linking = None,
             }
+        });
+    }
+
+    /// The owner allowed the account asking: confirm on the server, then serve.
+    pub fn cloud_allow(&mut self) {
+        let Some(token) = self.cloud.token.clone().filter(|_| self.cloud.confirm.is_some()) else { return };
+        self.cloud.busy = true;
+        self.bg.future(move || async move { tc::cloud::confirm(&token).await }, |s, r| {
+            s.cloud.busy = false;
+            match r {
+                Some(Ok(())) => {
+                    let login = s.cloud.confirm.take().map(|u| u.login).unwrap_or_default();
+                    s.cloud.error = None;
+                    s.toast(format!("This Mac is linked to Tensile Cloud as @{}.", tc::cloud::display_text(&login, 39)), false);
+                    s.cloud_refresh();
+                }
+                Some(Err(tc::cloud::CloudError::Unlinked)) => s.cloud_forget("That link expired before it was allowed. Choose Link this Mac again."),
+                Some(Err(e)) => s.cloud.error = Some(e.to_string()),
+                None => {}
+            }
+        });
+    }
+
+    /// The owner refused the account asking: the token is wiped here at once and the link deleted on the server.
+    pub fn cloud_deny(&mut self) {
+        if let Some(h) = self.cloud.host.take() { h.stop(); }
+        let (token, acc) = (self.cloud.token.take(), self.cloud.account.take());
+        self.cloud.confirm = None;
+        self.cloud.me = None;
+        self.cloud.status = None;
+        let Some((token, acc)) = token.zip(acc) else { self.bg.blocking(tc::cloud::forget_account, |_, _| {}); return };
+        self.bg.future(move || async move { tc::cloud::deny(&token, &acc.host.id).await }, |s, r| match r {
+            Some(Ok(())) => s.toast("Link refused. This Mac isn't linked to any account.", false),
+            _ => s.toast("Link refused and removed from this Mac. Tensile Cloud couldn't be told now; the link lapses there in 15 minutes.", false),
         });
     }
 
@@ -261,14 +313,8 @@ impl State {
 
     pub fn cloud_cancel_wait(&mut self) { self.cloud.generation += 1; self.set_billing(Billing::Offer); }
 
-    pub fn cloud_manage_billing(&mut self) {
-        let Some(token) = self.cloud.token.clone() else { return };
-        self.bg.future(move || async move { tc::cloud::portal_url(&token).await }, |s, r| match r {
-            Some(Ok(url)) => { let _ = open::that(url); }
-            Some(Err(e)) => s.toast(e.to_string(), true),
-            None => {}
-        });
-    }
+    /// Billing is managed on the website (signed in there); a Mac's token can't open the customer portal.
+    pub fn cloud_manage_billing(&mut self) { let _ = open::that(tc::cloud::dashboard_url()); }
 
     // MARK: serving the browser
 
@@ -389,6 +435,7 @@ impl State {
 pub fn status_line(s: &State) -> (String, egui_color::Kind) {
     use egui_color::Kind::*;
     if s.cloud.account.is_none() { return ("Not linked".into(), Muted); }
+    if s.cloud.confirm.is_some() { return ("Waiting for you to allow this link".into(), Warn); }
     if !s.cloud.plan_active() { return ("Needs the Tensile Cloud plan".into(), Warn); }
     if !s.settings.cloud_remote { return ("Remote access is off".into(), Muted); }
     match &s.cloud.status {
@@ -400,6 +447,7 @@ pub fn status_line(s: &State) -> (String, egui_color::Kind) {
         Some(Status::Retrying(why)) => (format!("Reconnecting ({why})"), Warn),
         Some(Status::PlanInactive) => ("The plan isn't active".into(), Warn),
         Some(Status::Unlinked) => ("Unlinked".into(), Bad),
+        Some(Status::Unconfirmed) => ("Waiting for you to allow this link".into(), Warn),
         Some(Status::Stopped) => ("Stopped".into(), Muted),
     }
 }

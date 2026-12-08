@@ -156,4 +156,62 @@ mod tests {
         assert!(!names.contains(&"node_modules"));
         assert_eq!(list_files(&root, "src").unwrap()[0]["path"], "src/main.rs");
     }
+
+    /// Adversarial paths from a browser: every one is refused or stays inside the project; none panics.
+    #[test]
+    fn hostile_paths_never_leave_the_project() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let root = base.join("proj");
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "ok").unwrap();
+        std::fs::write(base.join("secret.txt"), "SECRET").unwrap();
+        std::fs::create_dir_all(base.join("proj-sibling")).unwrap();
+        std::fs::write(base.join("proj-sibling/s.txt"), "SECRET").unwrap();
+        std::os::unix::fs::symlink(base.join("secret.txt"), root.join("ln-file")).unwrap();
+        std::os::unix::fs::symlink(&base, root.join("ln-dir")).unwrap();
+        std::os::unix::fs::symlink("/etc", root.join("src/deep/etc")).unwrap();
+        std::os::unix::fs::symlink("../../..", root.join("src/deep/up")).unwrap();
+        std::os::unix::fs::symlink("main.rs", root.join("src/inner-link")).unwrap();
+        let hostile = [
+            "..", "../", "../secret.txt", "./../secret.txt", "src/../../secret.txt", "src/deep/../../../secret.txt", "/etc/passwd", "//etc/passwd",
+            "/", "~", "~/.ssh/id_rsa", "ln-file", "ln-dir", "ln-dir/secret.txt", "ln-dir/proj-sibling/s.txt", "src/deep/etc/passwd", "src/deep/etc",
+            "src/deep/up/secret.txt", "src/deep/up", "../proj-sibling/s.txt", "../proj/../secret.txt", "src/\0", "src\0/../../secret.txt",
+            "..\\secret.txt", "%2e%2e/secret.txt", "..%2fsecret.txt", "\u{FF0E}\u{FF0E}/secret.txt", "\u{2024}\u{2024}/secret.txt", "src/main.rs/../../../secret.txt",
+            "\u{202E}txt.terces/..", "src/./../../secret.txt", ".../secret.txt", "src//..//..//secret.txt", "\n../secret.txt",
+        ];
+        for p in hostile {
+            for r in [confine(&root, p), read_file(&root, p).map(|_| root.clone()), list_files(&root, p).map(|_| root.clone())] {
+                if let Ok(x) = &r { assert!(x.starts_with(&root), "{p:?} -> {x:?}"); }
+            }
+            if let Ok(v) = read_file(&root, p) { assert_ne!(v["text"], "SECRET", "{p:?} leaked the secret"); }
+            if let Ok(v) = list_files(&root, p) { assert!(!v.to_string().contains("s.txt") && !v.to_string().contains("passwd"), "{p:?} listed outside: {v}"); }
+        }
+        // Links that stay inside the project still work.
+        assert_eq!(read_file(&root, "src/inner-link").unwrap()["text"], "ok");
+        assert_eq!(read_file(&root, "./src//main.rs").unwrap()["text"], "ok");
+        // A sibling folder whose name starts with the project's is not "inside" it.
+        assert!(confine(&base.join("proj"), "../proj-sibling/s.txt").is_err());
+    }
+
+    /// Fuzz: random relative paths built from hostile pieces; whatever resolves stays inside the project.
+    #[test]
+    fn random_paths_stay_confined() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().canonicalize().unwrap();
+        let root = base.join("p");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(base.join("out.txt"), "SECRET").unwrap();
+        std::os::unix::fs::symlink(&base, root.join("a/up")).unwrap();
+        std::os::unix::fs::symlink("../..", root.join("a/b/dots")).unwrap();
+        let pieces = ["a", "b", "up", "dots", "..", ".", "", "/", "out.txt", "~", "\\", "\u{0}", "\u{FF0E}", "%2e", "a/b", "../.."];
+        let mut seed = 0xDEAD_BEEF_1234_5678u64;
+        let mut rnd = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        for _ in 0..5_000 {
+            let n = 1 + rnd() % 8;
+            let p: String = (0..n).map(|_| pieces[(rnd() % pieces.len() as u64) as usize]).collect::<Vec<_>>().join(if rnd() % 3 == 0 { "" } else { "/" });
+            if let Ok(x) = confine(&root, &p) { assert!(x.starts_with(&root), "{p:?} -> {x:?}"); }
+            if let Ok(v) = read_file(&root, &p) { assert_ne!(v["text"], "SECRET", "{p:?}"); }
+        }
+    }
 }

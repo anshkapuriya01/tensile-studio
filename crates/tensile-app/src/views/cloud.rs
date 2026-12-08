@@ -153,6 +153,31 @@ pub fn section(ui: &mut Ui, s: &mut State) {
     });
 }
 
+/// Asks the owner before a newly approved link may reach this Mac (modal; only Allow or Deny closes it).
+pub fn confirm_sheet(ctx: &egui::Context, s: &mut State) {
+    let Some(user) = s.cloud.confirm.clone() else { return };
+    let mut choice = None;
+    let _ = egui::Modal::new(Id::new("cloud-confirm")).backdrop_color(Color32::from_black_alpha(200))
+        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(24))
+            .stroke(Stroke::new(1.0_f32, TEXT.gamma_multiply(0.09)))).show(ctx, |ui| {
+        ui.set_width(470.0);
+        ui.spacing_mut().item_spacing.y = 8.0;
+        w::eyebrow(ui, "Tensile Cloud");
+        w::wrap(ui, tc::cloud::confirm_question(&user), t::display(20.0), TEXT);
+        w::wrap(ui, "Only continue if this is your own GitHub account.", t::ui_m(12.5), AMBER);
+        w::wrap(ui, "A browser approved this Mac's link code for that account. If it wasn't you, choose Deny: nothing on this Mac \
+            can be reached until you allow it, and Deny removes the link.", t::ui(11.5), TEXT3);
+        if let Some(e) = s.cloud.error.clone() { w::wrap(ui, e, t::ui(11.5), EMBER); }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if s.cloud.busy { w::thinking_orb(ui, 18.0, w::OrbState::Working, Some(ACCENT)); }
+            if w::primary(ui, "Allow", !s.cloud.busy).clicked() { choice = Some(true); }
+            if w::quiet(ui, "Deny", EMBER, !s.cloud.busy).clicked() { choice = Some(false); }
+        });
+    });
+    match choice { Some(true) => s.cloud_allow(), Some(false) => s.cloud_deny(), None => {} }
+}
+
 // MARK: - billing sheet
 
 fn ease_out(x: f32) -> f32 { 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3) }

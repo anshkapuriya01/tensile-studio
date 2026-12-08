@@ -73,7 +73,6 @@ fn agents(ui: &mut Ui, s: &mut State) {
     });
     w::hairline(ui);
     row(ui, "Threads at once", "How many chats can run at the same time.", |ui| stepper(ui, &mut s.settings.concurrency, 1, 16, ""));
-    row(ui, "Timeout", "A run is stopped after this long.", |ui| stepper(ui, &mut s.settings.timeout_minutes, 1, 240, " min"));
     w::hairline(ui);
     let current = s.settings.default_agent_id.clone();
     row(ui, "Default agent", "Used for new chats unless you pick another in the composer.", |ui| {

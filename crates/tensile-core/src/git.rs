@@ -459,6 +459,8 @@ pub async fn branches(ws: &Path) -> Vec<String> {
 }
 
 pub async fn checkout(ws: &Path, branch: &str, create: bool) -> Result<(), String> {
+    // A name starting with "-" would be read as an option (git refuses such branch names anyway).
+    if branch.is_empty() || branch.starts_with('-') { return Err("That isn't a valid branch name.".into()); }
     let args: Vec<&str> = if create { vec!["checkout", "-b", branch] } else { vec!["checkout", branch] };
     check(&run(&args, ws, 60.0, None).await, if create { "Creating branch" } else { "Switching branch" })
 }

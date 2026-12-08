@@ -230,8 +230,11 @@ fn tools(ui: &mut Ui, s: &mut State) {
 
 fn cost_color(c: Cost) -> Color32 { match c { Cost::Free => MINT, Cost::FreeTier => Color32::from_rgb(0x7D, 0xB8, 0xF0), Cost::Paid => AMBER } }
 
+fn applescript_escape(s: &str) -> String { s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " ") }
+
 pub fn open_in_terminal(cmd: &str) {
-    let script = format!("tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate", cmd.replace('"', "\\\""));
+    // AppleScript string: escape backslashes before quotes, so the command can't end the string early.
+    let script = format!("tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate", applescript_escape(cmd));
     let _ = std::process::Command::new("osascript").arg("-e").arg(script).spawn();
 }
 
@@ -370,4 +373,23 @@ fn assessment_line(ui: &mut Ui, s: &State, id: &str) {
         if x.code_grade { w::text(ui, "code-capable", t::mono(9.0), TEXT3); }
     });
     if let Some(p) = &x.problem { w::wrap(ui, p, t::ui(10.5), AMBER); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::applescript_escape;
+
+    #[test]
+    fn a_command_cant_break_out_of_the_applescript_string() {
+        for cmd in [r#"gh auth login" & do shell script "touch /tmp/x"#, r#"x\" & do shell script "id"#, "a\nb", r#"\\""#] {
+            let e = applescript_escape(cmd);
+            // Every quote in the result is escaped by an odd run of backslashes.
+            let b = e.as_bytes();
+            for (i, &c) in b.iter().enumerate() {
+                if c == b'"' { let run = b[..i].iter().rev().take_while(|&&x| x == b'\\').count(); assert!(run % 2 == 1, "{cmd:?} -> {e:?}"); }
+            }
+            assert!(!e.contains('\n') && !e.contains('\r'));
+        }
+        assert_eq!(applescript_escape("gh auth login"), "gh auth login");
+    }
 }

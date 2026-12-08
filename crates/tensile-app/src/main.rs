@@ -153,6 +153,7 @@ impl eframe::App for App {
         views::overlays::rename(ctx, s);
         views::update::sheet(ctx, s);
         views::cloud::sheet(ctx, s);
+        views::cloud::confirm_sheet(ctx, s);
         views::update::install_overlay(ctx, s);
         views::overlays::toasts(ctx, s);
         if let Some(d) = &mut self.snap { d.after(ctx); }

@@ -20,6 +20,7 @@ pub struct RunRequest {
     pub system: Option<String>,
     pub workspace: PathBuf,
     pub permission: PermissionMode,
+    /// Wall-clock cap for a CLI agent's process; 0 = none (the default: runs go as long as they need, Stop ends them).
     pub timeout_secs: f64,
     pub api_key: Option<String>,
     pub max_tokens: Option<u32>,
@@ -36,7 +37,7 @@ pub struct RunRequest {
 
 impl RunRequest {
     pub fn new(agent: AgentDescriptor, prompt: String, system: Option<String>, workspace: PathBuf, permission: PermissionMode) -> Self {
-        RunRequest { agent, prompt, system, workspace, permission, timeout_secs: 1800.0, api_key: None, max_tokens: None,
+        RunRequest { agent, prompt, system, workspace, permission, timeout_secs: 0.0, api_key: None, max_tokens: None,
             extra_read_dirs: vec![], allowed_tools: vec![], images: vec![], image_files: vec![], resume_session_id: None,
             extra_env: BTreeMap::new(), history: vec![], use_tools: true, optional_tools: BTreeSet::new() }
     }

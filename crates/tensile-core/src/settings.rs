@@ -26,6 +26,7 @@ pub const IMAGE_MODELS: [(&str, &str); 5] = [
 pub struct StudioSettings {
     pub permission: PermissionMode,
     pub concurrency: i64,
+    /// No longer applied (runs have no time limit); kept so settings files round-trip with older versions.
     pub timeout_minutes: i64,
     pub airllm_models: Vec<String>,
     #[serde(rename = "customCLIs")]

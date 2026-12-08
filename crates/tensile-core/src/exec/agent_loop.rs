@@ -9,8 +9,6 @@ use crate::recorder::{RunRecorder, ThinkSplitter, UsagePatch};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-pub const MAX_STEPS: usize = 90;
-
 /// Sent when a model ends a turn with no reply after using tools (small local models do this after a failed call).
 pub const EMPTY_REPLY_NUDGE: &str = "You stopped without replying. If the task isn't finished, continue it with your tools (check paths with search_files when a file isn't found). If it is finished, reply to the user with what you did.";
 
@@ -161,10 +159,13 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
     rec.set_command(&format!("POST {url}  model={model}  tools={}", tools.len()));
     rec.set_env("endpoint", &url);
     rec.set_env("tools", "on");
-    let mut last_text = String::new();
+    let mut last_text: String;
     let mut nudged = false;
     let budget = crate::compaction::loop_budget(&req.agent);
-    for step in 1..=MAX_STEPS {
+    // No step cap: the loop ends when the model stops calling tools, or when the run is stopped (the task is dropped).
+    let mut step = 0usize;
+    loop {
+        step += 1;
         if crate::compaction::approx_tokens(&messages, None) > budget {
             let n = crate::compaction::trim_tool_results_openai(&mut messages, crate::compaction::KEEP_RECENT);
             if n > 0 { rec.event("note", "Cleared old tool output", Some(&format!("{n} older tool results were replaced with a short note to keep the request under about {budget} tokens."))); }
@@ -226,7 +227,6 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
             parts.extend(images.iter().map(|(_, i)| json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", i.mime, super::b64(&i.data))}})));
             messages.push(json!({"role": "user", "content": parts}));
         }
-        if step == MAX_STEPS { rec.event("note", "Step limit reached", Some(&format!("Stopped after {MAX_STEPS} tool steps."))); }
     }
     if req.agent.kind == AgentKind::Local { rec.set_cost(0.0, "local"); }
     // The last step's text is the answer; when it wrote none, the steps stand in.
@@ -356,10 +356,10 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder, key: &str) -> ExecRe
     rec.set_command(&format!("POST {url}  model={}  tools={}", req.agent.model, tools.len()));
     rec.set_env("tools", "on");
     let headers: BTreeMap<String, String> = [("x-api-key".to_string(), key.to_string()), ("anthropic-version".to_string(), ANTHROPIC_VERSION.to_string())].into();
-    let mut last_text = String::new();
+    let mut last_text: String;
     let (mut step, mut nudged) = (0usize, false);
     let budget = crate::compaction::loop_budget(&req.agent);
-    while step < MAX_STEPS {
+    loop {
         step += 1;
         if crate::compaction::approx_tokens(&messages, req.system.as_deref()) > budget {
             let n = crate::compaction::trim_tool_results_anthropic(&mut messages, crate::compaction::KEEP_RECENT);
@@ -415,7 +415,6 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder, key: &str) -> ExecRe
             results.push(r);
         }
         messages.push(json!({"role": "user", "content": results}));
-        if step == MAX_STEPS { rec.event("note", "Step limit reached", Some(&format!("Stopped after {MAX_STEPS} tool steps."))); }
     }
     let fin = last_text.trim();
     if !fin.is_empty() { rec.set_final_answer(fin) } else { rec.set_final_answer(&silent_summary(rec)) }
@@ -627,6 +626,27 @@ pub(crate) mod tests {
         assert_eq!(msgs[2]["tool_calls"][0]["function"]["name"], "write_file");
         assert_eq!(msgs[3]["role"], "tool");
         assert_eq!(b[2]["messages"].as_array().unwrap().last().unwrap()["content"], EMPTY_REPLY_NUDGE);
+    }
+
+    /// Runs have no step cap: 120 tool steps (the old cap was 90) and the model's own finish ends the run.
+    #[tokio::test]
+    async fn openai_loop_has_no_step_limit() {
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::write(ws.path().join("n.txt"), "1").unwrap();
+        let tool_step = |i: usize| sse(&[json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": format!("c{i}"), "function": {"name": "read_file", "arguments": "{\"path\":\"n.txt\"}"}}]}, "finish_reason": "tool_calls"}]})]);
+        let mut responses: Vec<(u16, &'static str, String)> = (0..120).map(|i| (200, "text/event-stream", tool_step(i))).collect();
+        responses.push((200, "text/event-stream", sse(&[json!({"choices": [{"delta": {"content": "All done."}, "finish_reason": "stop"}]})])));
+        let (base, _) = mock_server(responses).await;
+        let mut agent = lm_agent();
+        agent.provider_id = "custom".into();
+        let rec = recorder(agent.clone(), &ws.path().to_string_lossy());
+        let req = RunRequest::new(agent, "count".into(), None, ws.path().to_path_buf(), PermissionMode::ReadOnly);
+        assert_eq!(req.timeout_secs, 0.0, "no wall-clock cap by default");
+        assert!(openai(&req, &rec, &format!("{base}/v1"), "m", BTreeMap::new()).await.unwrap());
+        let run = rec.snapshot();
+        assert_eq!(run.api_calls.len(), 121);
+        assert_eq!(run.tool_calls.len(), 120);
+        assert_eq!(run.final_answer.as_deref(), Some("All done."));
     }
 
     #[tokio::test]

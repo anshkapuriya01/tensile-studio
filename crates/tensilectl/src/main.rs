@@ -32,7 +32,7 @@ const USAGE: &str = "usage:
   tensilectl context <workspace-dir>                         (context size of each chat and the compaction threshold)
   tensilectl ponytail install
   tensilectl obscura install | status                        (the agents' fast headless browser)
-  tensilectl cloud link | status | unlink | serve [--terminal]   (Tensile Cloud; TENSILE_CLOUD_URL overrides the server)
+  tensilectl cloud link | status | unlink | serve [--terminal]   (Tensile Cloud; TENSILE_CLOUD_URL overrides the server; link asks you to allow the account)
   tensilectl cli-versions [--update]                         (agent CLIs: installed vs newest; --update updates the old ones)
   tensilectl skill-fingerprints <skills-dir>";
 
@@ -296,7 +296,6 @@ async fn run(pos: &[String], json: bool) {
     let run = Run::new(RunKind::Probe, "tensilectl", prompt, prompt, None, agent.clone(), &dir.to_string_lossy(), None, None, PermissionMode::ReadOnly);
     let rec = RunRecorder::new(run);
     let mut req = RunRequest::new(agent.clone(), prompt.clone(), None, dir, PermissionMode::ReadOnly);
-    req.timeout_secs = 600.0;
     req.api_key = tensile_core::service_keys::api_key(&agent.provider_id);
     req.max_tokens = if agent.kind == AgentKind::CliAgent { None } else { Some(2048) };
     req.use_tools = false;
@@ -336,7 +335,6 @@ async fn ask(pos: &[String]) {
     }
     let rec = RunRecorder::new(run);
     let mut req = RunRequest::new(agent.clone(), p.prompt.clone(), Some(p.system.clone()), dir.clone(), PermissionMode::WorkspaceWrite);
-    req.timeout_secs = 900.0;
     req.api_key = tensile_core::service_keys::api_key(&agent.provider_id);
     req.max_tokens = if agent.kind == AgentKind::CliAgent { None } else { Some(16_000) };
     req.history = p.history;
@@ -853,7 +851,6 @@ async fn bench(pos: &[String], json: bool) {
                 let run = Run::new(RunKind::Probe, "tensilectl bench", probe, probe, None, agent.clone(), &dir.to_string_lossy(), None, None, PermissionMode::ReadOnly);
                 let rec = RunRecorder::new(run);
                 let mut req = RunRequest::new(agent.clone(), probe.into(), None, dir.clone(), PermissionMode::ReadOnly);
-                req.timeout_secs = 300.0;
                 req.api_key = tensile_core::service_keys::api_key(&agent.provider_id);
                 req.max_tokens = if agent.kind == AgentKind::CliAgent { None } else { Some(64) };
                 req.use_tools = false;
@@ -923,7 +920,18 @@ async fn cloud_cmd(sub: Option<&str>, terminal: bool) {
                     Ok(tcc::LinkPoll::Approved { token, host, user }) => {
                         let acc = tcc::Account { host, user };
                         if let Err(e) = tcc::save_account(&token, &acc) { eprintln!("{e}"); exit(1) }
-                        println!("Linked as @{} ({}, host {})", acc.user.login, acc.host.name, acc.host.id);
+                        // Nothing is served until the owner allows the account here (someone may have typed the code by chance).
+                        println!("{} Only continue if this is your own GitHub account. [y/N] ", tcc::confirm_question(&acc.user));
+                        let mut answer = String::new();
+                        let _ = std::io::stdin().read_line(&mut answer);
+                        if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                            if let Err(e) = tcc::confirm(&token).await { eprintln!("{e}"); exit(1) }
+                            println!("Linked as @{} ({}, host {})", tcc::display_text(&acc.user.login, 39), acc.host.name, acc.host.id);
+                        } else {
+                            let r = tcc::deny(&token, &acc.host.id).await;
+                            println!("Refused; this Mac isn't linked.{}", if r.is_err() { " (Tensile Cloud couldn't be told; the link lapses there in 15 minutes.)" } else { "" });
+                            exit(1)
+                        }
                         return;
                     }
                     Ok(tcc::LinkPoll::Expired) => { eprintln!("The code expired."); exit(1) }

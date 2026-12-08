@@ -75,6 +75,8 @@ pub fn cloud_providers() -> Vec<CloudProvider> {
 
 /// Keychain first, then the provider's environment variable (CloudProviders.key(for:)).
 pub fn api_key(provider_id: &str) -> Option<String> {
+    // The Keychain also holds Tensile Cloud's host token; no provider id may read it and send it to a model server.
+    if provider_id == crate::cloud::KEYCHAIN_ACCOUNT { return None; }
     if let Some(k) = crate::keychain::get(provider_id).filter(|k| !k.is_empty()) { return Some(k); }
     cloud_providers().into_iter().find(|p| p.id == provider_id).and_then(|p| env_value(p.env_key))
 }
@@ -124,6 +126,16 @@ pub fn secret_values() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_provider_can_read_the_cloud_host_token() {
+        let _g = crate::paths::testenv::LOCK.lock();
+        crate::keychain::set(crate::cloud::KEYCHAIN_ACCOUNT, Some("tch_abcdefghijklmnop"));
+        assert_eq!(api_key(crate::cloud::KEYCHAIN_ACCOUNT), None);
+        crate::keychain::set("someprovider-x", Some("k1"));
+        assert_eq!(api_key("someprovider-x").as_deref(), Some("k1"));
+        crate::keychain::set(crate::cloud::KEYCHAIN_ACCOUNT, None);
+    }
     #[test]
     fn keys_and_environment() {
         crate::paths::testenv::home();

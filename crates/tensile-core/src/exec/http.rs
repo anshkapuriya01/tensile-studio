@@ -16,7 +16,9 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub static CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        // Local servers may load a model before the first byte.
+        // An idle timeout, not a total one: reqwest resets it after every successful read, so a stream that keeps
+        // sending is never cut however long it runs. 15 minutes of silence covers a local server loading a model.
+        // No `.timeout()` is set on streaming requests.
         .read_timeout(Duration::from_secs(900))
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_nodelay(true)

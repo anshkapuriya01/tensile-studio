@@ -13,9 +13,18 @@ pub const REPO: &str = "anshkapuriya01/tensile-studio";
 pub const BUNDLE_ID: &str = "app.tensile.studio.rs";
 pub const RELEASES_PAGE: &str = "https://github.com/anshkapuriya01/tensile-studio/releases";
 
-pub fn feed_url() -> String {
-    std::env::var("TENSILE_UPDATE_FEED").ok().filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"))
+fn feed_override() -> Option<String> { std::env::var("TENSILE_UPDATE_FEED").ok().filter(|v| !v.trim().is_empty()) }
+
+pub fn feed_url() -> String { feed_override().unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest")) }
+
+/// Where a release's zip and checksum may come from. From the real feed: only this repository's release downloads on
+/// github.com over HTTPS, so a tampered feed entry can't point the app at another server. A test feed
+/// (TENSILE_UPDATE_FEED) may also use file:// and http://localhost.
+pub fn asset_url_allowed(url: &str, test_feed: bool) -> bool {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') || url.contains("/../") || url.contains("/./") { return false; }
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    if url.starts_with(&prefix) && url.len() > prefix.len() { return true; }
+    test_feed && (url.starts_with("file:///") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:") || url.starts_with("https://"))
 }
 
 pub fn current_version() -> &'static str { env!("CARGO_PKG_VERSION") }
@@ -97,7 +106,10 @@ fn client() -> Result<reqwest::Client, String> {
 }
 
 async fn fetch_text(url: &str) -> Result<String, String> {
-    if let Some(p) = url.strip_prefix("file://") { return std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")); }
+    if let Some(p) = url.strip_prefix("file://") {
+        if feed_override().is_none() { return Err("Local update files are only read from a test feed.".into()); }
+        return std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"));
+    }
     let r = client()?.get(url).header("Accept", "application/vnd.github+json").timeout(std::time::Duration::from_secs(30))
         .send().await.map_err(|e| format!("Could not reach the update server: {e}"))?;
     let status = r.status();
@@ -129,6 +141,11 @@ pub fn sha256(p: &Path) -> Result<String, String> {
 pub async fn download(rel: &Release, progress: impl Fn(u64, u64) + Send) -> Result<PathBuf, String> {
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
+    let test_feed = feed_override().is_some();
+    if !is_newer(&rel.version, current_version()) { return Err(format!("Version {} isn't newer than this app ({}), so Tensile won't install it.", rel.version, current_version())); }
+    for u in std::iter::once(&rel.zip_url).chain(rel.sha256_url.iter()) {
+        if !asset_url_allowed(u, test_feed) { return Err("The release points somewhere other than Tensile's GitHub releases, so Tensile won't download it.".into()); }
+    }
     let expected = match (&rel.sha256_url, &rel.sha256_inline) {
         (Some(u), _) => fetch_text(u).await?.split_whitespace().next().map(|h| h.to_lowercase()).filter(|h| h.len() == 64)
             .ok_or("The release's .sha256 file has no checksum.")?,
@@ -177,6 +194,7 @@ fn plist_value(app: &Path, key: &str) -> Option<String> {
 /// Unpacks the zip and checks the app inside: one .app, Tensile's bundle identifier, the release's version and a valid
 /// code signature. Returns the unpacked app.
 pub fn stage(zip: &Path, rel: &Release) -> Result<PathBuf, String> {
+    if !is_newer(&rel.version, current_version()) { return Err(format!("Version {} isn't newer than this app, so Tensile won't install it.", rel.version)); }
     let staging = updates_dir().join(format!("staged-{}", rel.version));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -315,7 +333,6 @@ mod tests {
         std::fs::write(root.join("feed.json"), feed.to_string()).unwrap();
         std::env::set_var("TENSILE_UPDATE_FEED", format!("file://{}", root.join("feed.json").display()));
         let rel = check().await.unwrap().expect("9.9.9 is newer");
-        std::env::remove_var("TENSILE_UPDATE_FEED");
         let seen = std::sync::Arc::new(parking_lot::Mutex::new((0u64, 0u64)));
         let s2 = seen.clone();
         let file = download(&rel, move |d, t| *s2.lock() = (d, t)).await.unwrap();
@@ -332,7 +349,43 @@ mod tests {
         wrong.version = "9.9.8".into();
         assert!(stage(&file, &wrong).unwrap_err().contains("version 9.9.9"));
         assert!(install_blocker().is_some(), "tests don't run from an .app");
+        // Without the test feed, local files are refused.
+        std::env::remove_var("TENSILE_UPDATE_FEED");
+        assert!(download(&rel, |_, _| {}).await.unwrap_err().contains("somewhere other"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn release_assets_must_come_from_the_repository_over_https() {
+        let ok = format!("https://github.com/{REPO}/releases/download/v9.9.9/Tensile-Studio-9.9.9-macos-arm64.zip");
+        assert!(asset_url_allowed(&ok, false));
+        for bad in [
+            "http://github.com/anshkapuriya01/tensile-studio/releases/download/v9/x.zip".to_string(),
+            "https://github.com/someone-else/tensile-studio/releases/download/v9/x.zip".into(),
+            "https://github.com/anshkapuriya01/tensile-studio-evil/releases/download/v9/x.zip".into(),
+            "https://github.com.evil.example/anshkapuriya01/tensile-studio/releases/download/v9/x.zip".into(),
+            "https://evil.example/https://github.com/anshkapuriya01/tensile-studio/releases/download/v9/x.zip".into(),
+            format!("https://github.com/{REPO}/releases/download/"),
+            format!("https://github.com/{REPO}/releases/download/../../../evil/x.zip"),
+            format!("https://github.com/{REPO}/releases/download/v9/x.zip\r\nHost: evil"),
+            "file:///tmp/x.zip".into(), "ftp://github.com/x.zip".into(), "".into(), "javascript:alert(1)".into(),
+        ] {
+            assert!(!asset_url_allowed(&bad, false), "{bad:?} must be refused from the real feed");
+        }
+        assert!(asset_url_allowed("file:///tmp/x.zip", true) && asset_url_allowed("http://127.0.0.1:8000/x.zip", true));
+        assert!(!asset_url_allowed("http://evil.example/x.zip", true), "plain http only to this Mac, even from a test feed");
+    }
+
+    #[tokio::test]
+    async fn older_or_same_versions_and_foreign_urls_are_never_downloaded() {
+        let mk = |v: &str, url: &str| Release { version: v.into(), tag: format!("v{v}"), notes: String::new(), published: None, page: String::new(),
+            zip_name: "x.zip".into(), zip_url: url.into(), zip_size: 1, sha256_url: None, sha256_inline: Some("0".repeat(64)) };
+        let good = |v: &str| format!("https://github.com/{REPO}/releases/download/v{v}/x.zip");
+        assert!(download(&mk(current_version(), &good(current_version())), |_, _| {}).await.unwrap_err().contains("isn't newer"));
+        assert!(download(&mk("0.0.1", &good("0.0.1")), |_, _| {}).await.unwrap_err().contains("isn't newer"));
+        assert!(stage(Path::new("/nonexistent.zip"), &mk("0.0.1", "")).unwrap_err().contains("isn't newer"));
+        let _g = crate::paths::testenv::LOCK.lock();
+        assert!(download(&mk("999.0.0", "https://evil.example/x.zip"), |_, _| {}).await.unwrap_err().contains("somewhere other"));
     }
 
     #[test]

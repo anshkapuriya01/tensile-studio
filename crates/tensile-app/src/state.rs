@@ -818,7 +818,6 @@ impl State {
         let id = run.id.clone();
         let agent = l.agent.clone();
         let mut req = tc::exec::RunRequest::new(agent.clone(), l.prompt.clone(), l.system.clone(), l.ws.clone(), l.permission);
-        req.timeout_secs = (self.settings.timeout_minutes.max(1) * 60) as f64;
         req.api_key = g("service_keys::api_key", || tc::service_keys::api_key(&agent.provider_id)).flatten();
         req.max_tokens = if agent.kind == AgentKind::CliAgent { None } else { Some(16_000) };
         req.extra_read_dirs = l.extra_read_dirs.clone();
