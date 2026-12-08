@@ -1,0 +1,126 @@
+//! Right explorer: project files as a lazy tree with a filter, and the file preview (WorkspaceViews.swift).
+use crate::bridge;
+use crate::state::State;
+use crate::theme::{self as t, *};
+use crate::widgets as w;
+use eframe::egui::{self, pos2, vec2, Align2, Sense, Ui};
+use std::path::{Path, PathBuf};
+
+pub fn show(ui: &mut Ui, s: &mut State) {
+    let Some(ws) = s.workspace.clone() else { return };
+    w::drag_strip(ui, 30.0);
+    egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 12, top: 0, bottom: 8 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            w::eyebrow(ui, "Files");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w::icon(ui, "✕", 24.0, false).on_hover_text("Hide  ⌘B").clicked() { s.show_explorer = false; }
+                if w::icon(ui, "⟳", 24.0, false).on_hover_text("Reload").clicked() { s.refresh_workspace_info(); }
+                if w::icon(ui, "↗", 24.0, false).on_hover_text("Show in Finder").clicked() { let _ = open::that(&ws); }
+            });
+        });
+        ui.add_space(4.0);
+        w::text(ui, ws.file_name().unwrap_or_default().to_string_lossy(), t::ui_m(12.5), TEXT).on_hover_text(bridge::tilde(&ws.to_string_lossy()));
+        ui.add_space(6.0);
+        w::field(ui, &mut s.explorer_filter, "Filter files", t::ui(11.5), false, ui.available_width() - 20.0);
+    });
+    w::hairline(ui);
+    egui::ScrollArea::vertical().id_salt("explorer").auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 6, right: 6, top: 6, bottom: 10 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let q = s.explorer_filter.trim().to_lowercase();
+            if q.is_empty() {
+                tree(ui, s, &ws, 0);
+            } else {
+                s.ensure_all_files();
+                let files: Vec<String> = s.all_files.as_ref().map(|x| x.1.iter().filter(|p| p.to_lowercase().contains(&q)).take(400).cloned().collect()).unwrap_or_default();
+                if files.is_empty() { ui.add_space(8.0); w::text(ui, "  No matching files.", t::ui(11.5), TEXT3); }
+                for f in files {
+                    let full = ws.join(&f);
+                    if row(ui, &f, false, false, 0, s.preview.as_ref().is_some_and(|p| p.0 == full)).clicked() { s.open_preview(full); }
+                }
+            }
+        });
+    });
+}
+
+fn tree(ui: &mut Ui, s: &mut State, dir: &Path, depth: usize) {
+    let Some(entries) = s.children(dir).cloned() else {
+        ui.horizontal(|ui| { ui.add_space(14.0 + depth as f32 * 14.0); w::spinner(ui, 10.0); });
+        return;
+    };
+    if entries.is_empty() && depth == 0 { w::text(ui, "  Empty folder.", t::ui(11.5), TEXT3); }
+    for e in entries {
+        let p = PathBuf::from(&e.path);
+        let open = s.expanded.contains(&p);
+        let selected = s.preview.as_ref().is_some_and(|x| x.0 == p);
+        if row(ui, &e.name, e.is_dir, open, depth, selected).clicked() {
+            if e.is_dir { if open { s.expanded.remove(&p); } else { s.expanded.insert(p.clone()); } } else { s.open_preview(p.clone()); }
+        }
+        if e.is_dir && open { tree(ui, s, &p, depth + 1); }
+    }
+}
+
+fn row(ui: &mut Ui, name: &str, is_dir: bool, open: bool, depth: usize, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+    let p = ui.painter();
+    if selected { p.rect_filled(rect, soft(22.0, 8.0), RAISED2); } else if resp.hovered() { p.rect_filled(rect, soft(22.0, 8.0), RAISED); }
+    let x = rect.left() + 8.0 + depth as f32 * 14.0;
+    if is_dir { p.text(pos2(x + 4.0, rect.center().y), Align2::CENTER_CENTER, if open { "▾" } else { "▸" }, t::ui(10.0), TEXT3); }
+    let color = if is_dir { TEXT } else { TEXT2 };
+    p.text(pos2(x + 14.0, rect.center().y), Align2::LEFT_CENTER, name, if is_dir { t::ui_m(11.5) } else { t::ui(11.5) }, color);
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp
+}
+
+/// The file preview with line numbers (CodePreview).
+pub fn preview(ui: &mut Ui, s: &mut State) {
+    let Some((path, content)) = s.preview.clone() else { return };
+    w::drag_strip(ui, 30.0);
+    egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 12, top: 0, bottom: 10 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                w::text(ui, path.file_name().unwrap_or_default().to_string_lossy(), t::ui_m(13.0), TEXT);
+                let rel = s.workspace.as_ref().and_then(|w| path.strip_prefix(w).ok()).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| bridge::tilde(&path.to_string_lossy()));
+                w::text(ui, rel, t::mono(9.5), TEXT3);
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w::icon(ui, "✕", 26.0, false).on_hover_text("Close").clicked() { s.preview = None; }
+                if w::icon(ui, "↗", 26.0, false).on_hover_text("Open in the default app").clicked() { let _ = open::that(&path); }
+                if let Some(c) = &content { if w::icon(ui, "⊡", 26.0, false).on_hover_text("Copy").clicked() { ui.ctx().copy_text(c.clone()); } }
+            });
+        });
+    });
+    w::hairline(ui);
+    match content {
+        None => { ui.add_space(20.0); ui.vertical_centered(|ui| { w::spinner(ui, 16.0); }); }
+        Some(text) => {
+            let lines: Vec<&str> = text.lines().collect();
+            let n = lines.len().max(1);
+            let gutter = format!("{n}").len() as f32 * 7.0 + 14.0;
+            let row_h = 16.0;
+            // Highlighted per (file, mtime); files over 400 KB stay plain.
+            let (mtime, size) = s.preview_meta.unwrap_or((0, text.len() as u64));
+            let lang = crate::highlight::lang_of(&path.to_string_lossy());
+            let hl = if size as usize > crate::highlight::MAX_BYTES { None } else {
+                crate::highlight::get(ui.ctx(), crate::highlight::key_for(("file", &path, mtime, size)), &text, &lang)
+            };
+            if size as usize > crate::highlight::MAX_BYTES {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 6)).show(ui, |ui| { w::text(ui, format!("{} file: shown without highlighting{}", bridge::fmt_bytes(size as i64), if size > 400_000 { ", first 400 KB" } else { "" }), t::mono(9.0), TEXT4); });
+            }
+            egui::ScrollArea::both().id_salt(("preview", &path)).auto_shrink([false, false]).show_rows(ui, row_h, n, |ui, range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for i in range {
+                    let l = lines.get(i).copied().unwrap_or("");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let (r, _) = ui.allocate_exact_size(vec2(gutter, row_h), Sense::hover());
+                        ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, (i + 1).to_string(), t::mono(9.5), TEXT4);
+                        let job = crate::highlight::line_job(l, hl.as_ref().and_then(|h| h.lines.get(i)), t::mono(10.5), TEXT2);
+                        ui.add(egui::Label::new(job).extend().selectable(true));
+                    });
+                }
+            });
+        }
+    }
+}

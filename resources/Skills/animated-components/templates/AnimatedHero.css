@@ -1,0 +1,34 @@
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: min(calc(100svh - var(--nav-h, 68px)), 920px);
+  display: grid;
+  align-items: end;
+  overflow: hidden;
+  background: var(--ground);
+}
+
+.hero__inner {
+  position: relative;
+  z-index: 1;
+  padding-top: clamp(120px, 18vh, 200px);
+  padding-bottom: clamp(56px, 10vh, 112px);
+}
+
+.hero__title {
+  max-width: 13ch;
+  text-wrap: balance;
+  font-size: clamp(2.75rem, 1.2rem + 7vw, 7.5rem);
+  color: var(--ink);
+}
+
+.hero__sub {
+  max-width: 46ch;
+  margin: clamp(20px, 3vh, 32px) 0 0;
+  color: var(--muted);
+  font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+}
+
+.hero__cta {
+  margin-top: clamp(28px, 4vh, 40px);
+}

@@ -1,0 +1,87 @@
+/* Design tokens for the animated-components templates.
+   Swap the values per brand; keep the rules: solid surfaces, no purple/indigo,
+   no gradient text, no glow. Fonts are loaded here so no component falls back
+   to Inter/Roboto/Arial. */
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600&display=swap');
+
+:root {
+  --ground: #11181c;
+  --surface: #1a2329;
+  --surface-2: #22303a;
+  --surface-3: #2b3b46;
+  --ink: #ece7dd;
+  --muted: #a3adb3;
+  --accent: #e3a33b;
+  --accent-ink: #1a1206;
+  --sage: #6fa79a;
+
+  --font-display: 'Bricolage Grotesque', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Figtree', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+
+  --radius: 18px;
+  --radius-sm: 12px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-ui: 200ms; /* every UI transition stays under 300 ms */
+  --wrap: min(1200px, 100% - 2 * clamp(20px, 4vw, 48px));
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  overflow-x: clip;
+}
+
+img,
+canvas,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.wrap {
+  width: var(--wrap);
+  margin-inline: auto;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

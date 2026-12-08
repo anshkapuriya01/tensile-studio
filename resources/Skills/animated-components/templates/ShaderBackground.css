@@ -1,0 +1,11 @@
+.shader-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.shader-bg canvas {
+  width: 100% !important;
+  height: 100% !important;
+}

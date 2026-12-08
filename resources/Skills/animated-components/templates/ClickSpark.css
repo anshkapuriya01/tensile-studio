@@ -1,0 +1,20 @@
+.click-spark {
+  position: relative;
+  display: inline-block;
+}
+
+.click-spark__burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.click-spark__line {
+  position: absolute;
+  left: -1px;
+  top: -6px;
+  width: 2px;
+  height: 12px;
+  border-radius: 2px;
+}

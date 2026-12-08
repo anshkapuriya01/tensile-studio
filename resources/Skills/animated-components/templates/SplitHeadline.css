@@ -1,0 +1,13 @@
+.split-headline {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  margin: 0;
+  overflow-wrap: break-word;
+  font-kerning: none; /* stable glyph positions while chars are split */
+}
+
+.split-headline .char {
+  will-change: transform;
+}

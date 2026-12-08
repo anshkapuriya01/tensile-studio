@@ -1,0 +1,29 @@
+[package]
+name = "tensile-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+regex.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+anyhow.workspace = true
+once_cell.workspace = true
+parking_lot.workspace = true
+security-framework = "3"
+libc = "0.2"
+base64 = "0.22"
+rquickjs = "0.15"
+# Tensile Cloud: the Mac's relay connection (WebSocket over TLS) and remote terminals.
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+portable-pty = "0.9"
+
+[dev-dependencies]
+tempfile = "3"

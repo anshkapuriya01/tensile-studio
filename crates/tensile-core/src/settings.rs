@@ -1,0 +1,208 @@
+//! App settings, JSON-compatible with the Swift app's settings.json.
+use crate::model::PermissionMode;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CustomCli {
+    pub id: String,
+    pub name: String,
+    pub template: String,
+}
+
+/// OpenAI image model used by the image-generation skill by default (ImageGen.defaultModel).
+pub const DEFAULT_IMAGE_MODEL: &str = "gpt-image-2.5-flare";
+
+/// Current OpenAI image models (ImageGen.models).
+pub const IMAGE_MODELS: [(&str, &str); 5] = [
+    ("gpt-image-2.5-flare", "GPT Image 2.5 Flare (fast, high quality)"),
+    ("gpt-image-2.6-flare", "GPT Image 2.6 Flare (newest)"),
+    ("gpt-image-2.5-sunburst", "GPT Image 2.5 Sunburst (precise)"),
+    ("gpt-image-2", "GPT Image 2"),
+    ("gpt-image-1-mini", "GPT Image 1 Mini (cheapest)"),
+];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "RawSettings")]
+pub struct StudioSettings {
+    pub permission: PermissionMode,
+    pub concurrency: i64,
+    pub timeout_minutes: i64,
+    pub airllm_models: Vec<String>,
+    #[serde(rename = "customCLIs")]
+    pub custom_clis: Vec<CustomCli>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colibri_dir: Option<String>,
+    pub recent_workspaces: Vec<String>,
+    pub disabled_skills: Vec<String>,
+    pub first_run_done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects_dir: Option<String>,
+    #[serde(rename = "defaultAgentID", skip_serializing_if = "Option::is_none")]
+    pub default_agent_id: Option<String>,
+    pub image_generation: bool,
+    pub image_model: String,
+    pub browser_headed: bool,
+    /// Check GitHub Releases for a new version and download it in the background.
+    pub auto_update: bool,
+    /// Compact a thread before the next message once its context passes `compact_percent` of the model's window.
+    pub auto_compact: bool,
+    pub compact_percent: i64,
+    /// Install MarkItDown in the background when it is missing.
+    pub auto_install_markitdown: bool,
+    /// The browser agents drive: "auto" (Obscura when installed, else Chrome), "obscura" or "chrome".
+    pub browser_engine: String,
+    /// Install Obscura in the background when it is missing.
+    pub auto_install_obscura: bool,
+    /// Tensile Cloud: keep this Mac reachable from the owner's browser (needs a linked account and an active plan).
+    pub cloud_remote: bool,
+    /// Tensile Cloud: allow a terminal on this Mac from the browser (a full shell as this user). Off by default.
+    pub cloud_terminal: bool,
+}
+
+impl Default for StudioSettings {
+    fn default() -> Self {
+        StudioSettings {
+            permission: PermissionMode::WorkspaceWrite, concurrency: 4, timeout_minutes: 30, airllm_models: vec![], custom_clis: vec![],
+            colibri_dir: None, recent_workspaces: vec![], disabled_skills: vec![], first_run_done: false, projects_dir: None,
+            default_agent_id: None, image_generation: true, image_model: DEFAULT_IMAGE_MODEL.into(), browser_headed: false,
+            auto_update: true, auto_compact: true, compact_percent: 60, auto_install_markitdown: true,
+            browser_engine: "auto".into(), auto_install_obscura: true, cloud_remote: false, cloud_terminal: false,
+        }
+    }
+}
+
+/// Every key optional (Swift decodes with decodeIfPresent), plus the legacy `defaultPlannerID`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSettings {
+    permission: Option<PermissionMode>,
+    concurrency: Option<i64>,
+    timeout_minutes: Option<i64>,
+    airllm_models: Option<Vec<String>>,
+    #[serde(rename = "customCLIs")]
+    custom_clis: Option<Vec<CustomCli>>,
+    colibri_dir: Option<String>,
+    recent_workspaces: Option<Vec<String>>,
+    disabled_skills: Option<Vec<String>>,
+    first_run_done: Option<bool>,
+    projects_dir: Option<String>,
+    #[serde(rename = "defaultAgentID")]
+    default_agent_id: Option<String>,
+    #[serde(rename = "defaultPlannerID")]
+    default_planner_id: Option<String>,
+    image_generation: Option<bool>,
+    image_model: Option<String>,
+    browser_headed: Option<bool>,
+    auto_update: Option<bool>,
+    auto_compact: Option<bool>,
+    compact_percent: Option<i64>,
+    auto_install_markitdown: Option<bool>,
+    browser_engine: Option<String>,
+    auto_install_obscura: Option<bool>,
+    cloud_remote: Option<bool>,
+    cloud_terminal: Option<bool>,
+}
+
+impl From<RawSettings> for StudioSettings {
+    fn from(r: RawSettings) -> Self {
+        let d = StudioSettings::default();
+        StudioSettings {
+            permission: r.permission.unwrap_or(d.permission),
+            concurrency: r.concurrency.unwrap_or(d.concurrency),
+            timeout_minutes: r.timeout_minutes.unwrap_or(d.timeout_minutes),
+            airllm_models: r.airllm_models.unwrap_or_default(),
+            custom_clis: r.custom_clis.unwrap_or_default(),
+            colibri_dir: r.colibri_dir,
+            recent_workspaces: r.recent_workspaces.unwrap_or_default(),
+            disabled_skills: r.disabled_skills.unwrap_or_default(),
+            first_run_done: r.first_run_done.unwrap_or(false),
+            projects_dir: r.projects_dir,
+            // Plan mode is gone: its planner becomes the default agent when none was picked.
+            default_agent_id: r.default_agent_id.or(r.default_planner_id),
+            image_generation: r.image_generation.unwrap_or(true),
+            image_model: r.image_model.unwrap_or(d.image_model),
+            browser_headed: r.browser_headed.unwrap_or(false),
+            auto_update: r.auto_update.unwrap_or(true),
+            auto_compact: r.auto_compact.unwrap_or(true),
+            compact_percent: r.compact_percent.unwrap_or(d.compact_percent).clamp(20, 95),
+            auto_install_markitdown: r.auto_install_markitdown.unwrap_or(true),
+            browser_engine: r.browser_engine.filter(|e| ["auto", "obscura", "chrome"].contains(&e.as_str())).unwrap_or(d.browser_engine),
+            auto_install_obscura: r.auto_install_obscura.unwrap_or(true),
+            cloud_remote: r.cloud_remote.unwrap_or(false),
+            cloud_terminal: r.cloud_terminal.unwrap_or(false),
+        }
+    }
+}
+
+impl StudioSettings {
+    pub fn load() -> StudioSettings { Self::load_from(&crate::paths::settings_file()) }
+    pub fn load_from(path: &std::path::Path) -> StudioSettings {
+        std::fs::read(path).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+    }
+    pub fn save(&self) { let _ = self.save_to(&crate::paths::settings_file()); }
+    /// Pretty, sorted keys, slashes unescaped (like Swift's JSONFile), written atomically.
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let v = serde_json::to_value(self)?; // serde_json's Map is a BTreeMap: keys come out sorted
+        let text = serde_json::to_string_pretty(&v)?;
+        if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+        let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+    /// Where new and cloned projects go (default ~/TensileProjects, like the Swift app).
+    pub fn projects_path(&self) -> std::path::PathBuf {
+        match &self.projects_dir {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => crate::paths::home().join("TensileProjects"),
+        }
+    }
+    /// Colibri's folder (default ~/colibri).
+    pub fn colibri_path(&self) -> std::path::PathBuf {
+        match &self.colibri_dir {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => crate::paths::home().join("colibri"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_migrate_planner_to_default_agent() {
+        let old = r#"{"planFirst":false,"defaultPlannerID":"claude-code:claude-opus-5-5","concurrency":4,"routing":{}}"#;
+        let s: StudioSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.default_agent_id.as_deref(), Some("claude-code:claude-opus-5-5"));
+        assert!(s.image_generation);
+        assert_eq!(s.image_model, DEFAULT_IMAGE_MODEL);
+        assert_eq!(s.permission, PermissionMode::WorkspaceWrite);
+        let empty: StudioSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, StudioSettings::default());
+    }
+
+    #[test]
+    fn real_swift_settings_file_loads_and_round_trips() {
+        let real = crate::paths::home().join("Library/Application Support/TensileStudio/settings.json");
+        let Ok(text) = std::fs::read_to_string(&real) else { eprintln!("no Swift settings.json; skipped"); return };
+        let s: StudioSettings = serde_json::from_str(&text).expect("Swift settings.json decodes");
+        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(s.concurrency, raw["concurrency"].as_i64().unwrap_or(4));
+        if let Some(r) = raw["recentWorkspaces"].as_array() { assert_eq!(s.recent_workspaces.len(), r.len()); }
+        // Writing it back to a temp file and reading again keeps every value (never touches the real file).
+        let tmp = crate::paths::testenv::tmp("settings").join("settings.json");
+        s.save_to(&tmp).unwrap();
+        assert_eq!(StudioSettings::load_from(&tmp), s);
+        // Every key Swift wrote is still there (Swift's decoder needs no more than this).
+        let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&tmp).unwrap()).unwrap();
+        for k in raw.as_object().unwrap().keys() { assert!(back.get(k).is_some(), "{k} lost"); }
+        assert!(!std::fs::read_to_string(&tmp).unwrap().contains("\\/"), "slashes unescaped");
+    }
+
+    #[test]
+    fn projects_path_default() {
+        let s = StudioSettings::default();
+        assert_eq!(s.projects_path(), crate::paths::home().join("TensileProjects"));
+    }
+}

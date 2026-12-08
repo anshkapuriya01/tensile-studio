@@ -1,0 +1,29 @@
+.magnet {
+  display: inline-block;
+  will-change: transform;
+}
+
+/* Solid button used by the hero and CTA. Solid fill, no stroke, no glow. */
+.btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 1rem/1 var(--font-body);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-ui) var(--ease-out), transform var(--dur-ui) var(--ease-out);
+}
+
+.btn-solid:hover {
+  background: #edb658;
+}
+
+.btn-solid:active {
+  transform: scale(0.97);
+}

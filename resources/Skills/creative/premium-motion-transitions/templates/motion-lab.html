@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motion Lab — premium transitions</title>
+<style>
+:root{
+  --ease-out-quart:cubic-bezier(.25,1,.5,1); --ease-out-expo:cubic-bezier(.16,1,.3,1);
+  --ease-in-out-quart:cubic-bezier(.76,0,.24,1); --ease-in-out-expo:cubic-bezier(.87,0,.13,1);
+  --ease-in-quart:cubic-bezier(.5,0,.75,0); --ease-drawer:cubic-bezier(.32,.72,0,1);
+  --spring-snappy: linear(0, 0.037, 0.13, 0.256, 0.397, 0.539, 0.672, 0.789, 0.886, 0.963, 1.02, 1.059, 1.082, 1.093, 1.094, 1.089, 1.078, 1.066, 1.052, 1.039, 1.027, 1.017, 1.008, 1.001, 0.997, 0.993, 0.992, 0.991, 0.991, 0.992, 0.993, 0.994, 0.996, 0.997, 0.998, 0.999, 0.999, 1, 1, 1.001, 1);
+  --bg:#f4f1ec; --fg:#141414; --muted:#6b6b6b; --card:#fff; --accent:#ff5b2e;
+}
+html.dark{ --bg:#0e0e10; --fg:#f2f2f2; --muted:#9a9a9a; --card:#18181b; }
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);padding:48px clamp(16px,5vw,72px)}
+h1{font-size:clamp(36px,6vw,72px);letter-spacing:-.04em;line-height:1}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:16px;font-weight:600}
+section{padding:40px 0;border-top:1px solid color-mix(in srgb,var(--fg) 12%,transparent)}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.btn{padding:14px 26px;border-radius:999px;background:var(--fg);color:var(--bg);font-weight:600;position:relative;overflow:hidden;transition:transform 160ms var(--ease-out-quart)}
+.btn:active{transform:scale(.97)}
+
+/* line mask reveal */
+.line{display:block;overflow:hidden}.line>span{display:block;transform:translateY(110%)}
+.revealed .line>span{transform:none;transition:transform 900ms var(--ease-out-expo)}
+.revealed .line:nth-child(2)>span{transition-delay:80ms}.revealed .line:nth-child(3)>span{transition-delay:160ms}
+
+/* curve lab */
+.curves{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.curve{background:var(--card);border-radius:16px;padding:14px}
+.curve canvas{width:100%;height:120px;display:block}
+.curve .track{height:28px;position:relative;margin-top:8px}
+.curve .dot{width:20px;height:20px;border-radius:50%;background:var(--accent);position:absolute;left:0;top:4px}
+.curve small{color:var(--muted);font-family:ui-monospace,monospace;font-size:11px}
+
+/* text roll */
+.roll__clip{display:inline-block;overflow:hidden;vertical-align:top}
+.roll__inner{display:inline-block;position:relative;transition:transform 500ms var(--ease-out-expo)}
+.roll__inner::after{content:attr(data-text);position:absolute;left:0;top:100%}
+/* fill sweep */
+.fill{background:transparent;color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--fg);isolation:isolate;transition:color 400ms var(--ease-out-expo),transform 160ms var(--ease-out-quart)}
+.fill::before{content:"";position:absolute;inset:0;background:var(--fg);z-index:-1;transform:translateY(101%);border-radius:50% 50% 0 0/60% 60% 0 0;transition:transform 600ms var(--ease-out-expo),border-radius 600ms var(--ease-out-expo)}
+/* arrow swap */
+.arrow{display:inline-flex;gap:10px;align-items:center}
+.arrow .ico{position:relative;overflow:hidden;width:16px;height:16px;display:inline-block}
+.arrow .ico i{position:absolute;inset:0;font-style:normal;line-height:16px;transition:transform 450ms var(--ease-out-expo)}
+.arrow .ico i+i{transform:translate(-150%,150%)}
+@media (hover:hover) and (pointer:fine){
+  .roll:hover .roll__inner{transform:translateY(-100%)}
+  .fill:hover{color:var(--bg)} .fill:hover::before{transform:translateY(0);border-radius:0}
+  .arrow:hover .ico i:first-child{transform:translate(150%,-150%)} .arrow:hover .ico i+i{transform:none}
+}
+.magnet{transition:transform 600ms var(--ease-out-expo)} .magnet span{display:inline-block;transition:transform 600ms var(--ease-out-expo)}
+.magnet.moving,.magnet.moving span{transition:transform 120ms linear}
+
+/* morph button */
+.morph{height:52px;min-width:52px;padding:0 26px;display:inline-grid;place-items:center;transition:padding 450ms var(--spring-snappy),transform 160ms var(--ease-out-quart)}
+.morph.busy,.morph.done{padding:0 16px}
+.morph>*{grid-area:1/1;transition:opacity 220ms ease,filter 220ms ease,transform 300ms var(--ease-out-expo)}
+.morph [data-s]{opacity:0;filter:blur(4px);transform:translateY(8px)}
+.morph[data-state=idle] [data-s=idle],.morph[data-state=busy] [data-s=busy],.morph[data-state=done] [data-s=done]{opacity:1;filter:none;transform:none}
+.spin{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:rot .7s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.check path{stroke-dasharray:24;stroke-dashoffset:24}
+.morph[data-state=done] .check path{stroke-dashoffset:0;transition:stroke-dashoffset 400ms var(--ease-out-quart) 120ms}
+
+/* tabs pill */
+.tabs{display:inline-flex;position:relative;background:var(--card);border-radius:999px;padding:4px}
+.tabs button{position:relative;z-index:1;padding:10px 20px;border-radius:999px;font-weight:500;transition:color 250ms ease}
+.tabs button[aria-selected=true]{color:var(--bg)}
+.pill{position:absolute;top:4px;bottom:4px;left:0;border-radius:999px;background:var(--fg);transition:transform 500ms var(--spring-snappy),width 500ms var(--spring-snappy)}
+.panel-x{margin-top:20px;background:var(--card);border-radius:20px;padding:28px;min-height:120px;view-transition-name:tabpanel}
+
+/* accordion */
+.acc{background:var(--card);border-radius:16px;max-width:520px}
+.acc button{width:100%;display:flex;justify-content:space-between;padding:18px 20px;font-weight:600}
+.acc .chev{transition:transform 350ms var(--ease-out-quart)}
+.acc .body{display:grid;grid-template-rows:0fr;transition:grid-template-rows 350ms var(--ease-out-quart)}
+.acc .body>div{overflow:hidden}.acc .body p{padding:0 20px 18px;color:var(--muted);opacity:0;transition:opacity 250ms ease}
+.acc.open .body{grid-template-rows:1fr}.acc.open .chev{transform:rotate(180deg)}.acc.open .body p{opacity:1;transition-delay:100ms}
+
+/* container transform grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
+.card{background:var(--card);border-radius:20px;overflow:hidden;cursor:pointer;text-align:left}
+.card .img{aspect-ratio:4/3;width:100%}
+.card h3{padding:14px 16px;font-size:16px}
+.detail{position:fixed;inset:24px;z-index:50;background:var(--card);border-radius:28px;overflow:auto;display:none}
+.detail.on{display:block}
+.detail .img{height:55vh;width:100%}
+.detail .txt{padding:32px;max-width:640px}
+.detail .close{position:absolute;top:16px;right:16px;background:var(--bg);border-radius:999px;padding:8px 14px;font-weight:600}
+.scrim{position:fixed;inset:0;background:rgb(0 0 0/.4);z-index:40;display:none}.scrim.on{display:block}
+::view-transition-group(hero),::view-transition-group(hero-img),::view-transition-group(hero-title){animation-duration:520ms;animation-timing-function:var(--ease-in-out-expo)}
+::view-transition-old(hero-img),::view-transition-new(hero-img){height:100%;object-fit:cover;overflow:clip}
+::view-transition-old(hero){animation:150ms ease-out both vt-fade-out}
+::view-transition-new(hero){animation:320ms ease-out 180ms both vt-fade-in}
+
+/* shared axis on tab panel */
+html:active-view-transition-type(forward)::view-transition-old(tabpanel){animation:90ms cubic-bezier(.4,0,1,1) both vt-fade-out,300ms cubic-bezier(.4,0,.2,1) both to-left}
+html:active-view-transition-type(forward)::view-transition-new(tabpanel){animation:210ms cubic-bezier(0,0,.2,1) 90ms both vt-fade-in,300ms cubic-bezier(.4,0,.2,1) both from-right}
+html:active-view-transition-type(back)::view-transition-old(tabpanel){animation:90ms cubic-bezier(.4,0,1,1) both vt-fade-out,300ms cubic-bezier(.4,0,.2,1) both to-right}
+html:active-view-transition-type(back)::view-transition-new(tabpanel){animation:210ms cubic-bezier(0,0,.2,1) 90ms both vt-fade-in,300ms cubic-bezier(.4,0,.2,1) both from-left}
+@keyframes vt-fade-out{to{opacity:0}}@keyframes vt-fade-in{from{opacity:0}}
+@keyframes to-left{to{transform:translateX(-30px)}}@keyframes from-right{from{transform:translateX(30px)}}
+@keyframes to-right{to{transform:translateX(30px)}}@keyframes from-left{from{transform:translateX(-30px)}}
+
+/* theme circular reveal */
+html.circle-vt::view-transition-old(root),html.circle-vt::view-transition-new(root){animation:none;mix-blend-mode:normal}
+
+/* editorial overlay */
+.overlay{position:fixed;inset:0;z-index:100;pointer-events:none}
+.overlay .layer{position:absolute;inset:0;transform:translateY(100%)}
+.overlay .layer:nth-child(1){background:#1d1d1f}.overlay .layer:nth-child(2){background:var(--accent)}.overlay .layer:nth-child(3){background:#141414}
+.overlay svg{position:absolute;inset:0;width:100%;height:100%}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}
+  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:.01ms!important}
+}
+</style>
+</head>
+<body>
+<header id="hero">
+  <h2>Motion Lab</h2>
+  <h1><span class="line"><span>Transitions</span></span><span class="line"><span>that feel</span></span><span class="line"><span>expensive.</span></span></h1>
+</header>
+
+<section><h2>Motion graphs — value curve + live dot</h2><div class="curves" id="curves"></div>
+  <div class="row" style="margin-top:16px"><button class="btn" id="playCurves">Play all</button></div></section>
+
+<section><h2>Buttons</h2><div class="row">
+  <button class="btn roll"><span class="roll__clip"><span class="roll__inner" data-text="Text roll">Text roll</span></span></button>
+  <button class="btn fill">Liquid fill</button>
+  <button class="btn arrow">Arrow swap <span class="ico"><i>↗</i><i>↗</i></span></button>
+  <button class="btn magnet" id="magnet"><span>Magnetic</span></button>
+  <button class="btn morph" id="morph" data-state="idle"><span data-s="idle">Submit</span><span data-s="busy"><span class="spin"></span></span><span data-s="done"><svg class="check" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span></button>
+</div></section>
+
+<section><h2>Spring tab pill + shared-axis X panel (View Transitions)</h2>
+  <div class="tabs" id="tabs" role="tablist"><span class="pill"></span>
+    <button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Process</button><button role="tab" aria-selected="false">Pricing</button><button role="tab" aria-selected="false">FAQ</button></div>
+  <div class="panel-x" id="panel"></div></section>
+
+<section><h2>Accordion (grid-template-rows)</h2>
+  <div class="acc" id="acc"><button>What does it cost? <span class="chev">⌄</span></button><div class="body"><div><p>Height animates via 0fr → 1fr — no JS measuring, no layout jank on the content.</p></div></div></div></section>
+
+<section><h2>Container transform — card → detail (shared element)</h2><div class="grid" id="grid"></div></section>
+
+<section><h2>Screen transitions</h2><div class="row">
+  <button class="btn" id="theme">Circular theme reveal</button>
+  <button class="btn" id="layers">Multi-layer wipe</button>
+  <button class="btn" id="curveWipe">SVG curve wipe</button>
+  <button class="btn" id="fadeThrough">Fade through</button>
+</div><p id="pageLabel" style="margin-top:16px;color:var(--muted)">Page 1</p></section>
+
+<div class="scrim" id="scrim"></div>
+<div class="detail" id="detail"><button class="close" id="close">Close</button><div class="img"></div><div class="txt"><h2 style="color:var(--fg);font-size:28px;text-transform:none;letter-spacing:-.02em"></h2><p style="color:var(--muted)">The card's container, image and title are each named; the browser morphs position, size and radius between both states while the body text fades in after the container lands.</p></div></div>
+<div class="overlay" id="overlay"></div>
+
+<script>
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const vt = (update, types=[]) => {
+  if (!document.startViewTransition || reduce) { update(); return null; }
+  try { return document.startViewTransition({ update, types }); }
+  catch { return document.startViewTransition(update); }     // older Chrome: no types
+};
+
+// hero line reveal
+requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('hero').classList.add('revealed')));
+
+// ---------- curve lab ----------
+const curves = [
+  ['linear','0,0,1,1'],['ease (weak)','.25,.1,.25,1'],['quart-out','.25,1,.5,1'],['expo-out ★','.16,1,.3,1'],
+  ['expo-in-out ★','.87,0,.13,1'],['back-out','.34,1.56,.64,1'],['drawer (iOS)','.32,.72,0,1'],['quart-in (exits)','.5,0,.75,0']];
+function bez(x1,y1,x2,y2){ // returns y(x)
+  const cx=3*x1,bx=3*(x2-x1)-cx,ax=1-cx-bx,cy=3*y1,by=3*(y2-y1)-cy,ay=1-cy-by;
+  const X=t=>((ax*t+bx)*t+cx)*t, Y=t=>((ay*t+by)*t+cy)*t, dX=t=>(3*ax*t+2*bx)*t+cx;
+  return x=>{let t=x;for(let i=0;i<8;i++){const d=dX(t);if(Math.abs(d)<1e-6)break;t-=(X(t)-x)/d;}return Y(Math.min(1,Math.max(0,t)));};
+}
+const cwrap=document.getElementById('curves');
+curves.forEach(([name,v])=>{
+  const el=document.createElement('div');el.className='curve';
+  el.innerHTML=`<strong>${name}</strong> <small>cubic-bezier(${v})</small><canvas width="440" height="240"></canvas><div class="track"><span class="dot"></span></div>`;
+  cwrap.appendChild(el);
+  const c=el.querySelector('canvas'),g=c.getContext('2d'),f=bez(...v.split(',').map(Number));
+  const fg=getComputedStyle(document.body).color, pad=30,W=c.width-2*pad,H=c.height-2*pad,top=pad+H*0.2,h=H*0.6;
+  g.strokeStyle='rgba(128,128,128,.35)';g.lineWidth=1;g.strokeRect(pad,top,W,h);
+  g.strokeStyle='#ff5b2e';g.lineWidth=4;g.beginPath();
+  for(let i=0;i<=200;i++){const x=i/200,y=f(x);g[i?'lineTo':'moveTo'](pad+x*W,top+h-y*h);}g.stroke();
+  el.dataset.ease=`cubic-bezier(${v})`;
+});
+document.getElementById('playCurves').onclick=()=>document.querySelectorAll('.curve').forEach(el=>{
+  const dot=el.querySelector('.dot'),dist=el.querySelector('.track').clientWidth-20;
+  dot.animate([{transform:'translateX(0)'},{transform:`translateX(${dist}px)`}],{duration:1200,easing:el.dataset.ease,fill:'forwards'});
+});
+
+// ---------- magnetic ----------
+const mag=document.getElementById('magnet'),magL=mag.querySelector('span');
+if (matchMedia('(hover:hover) and (pointer:fine)').matches){
+  mag.addEventListener('pointermove',e=>{const r=mag.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+    mag.classList.add('moving');mag.style.transform=`translate(${x*.3}px,${y*.4}px)`;magL.style.transform=`translate(${x*.15}px,${y*.2}px)`;});
+  mag.addEventListener('pointerleave',()=>{mag.classList.remove('moving');mag.style.transform=magL.style.transform='';});
+}
+
+// ---------- morph button ----------
+const morph=document.getElementById('morph');
+morph.onclick=()=>{ if(morph.dataset.state!=='idle')return;
+  morph.dataset.state='busy';morph.className='btn morph busy';
+  setTimeout(()=>{morph.dataset.state='done';morph.className='btn morph done';},1400);
+  setTimeout(()=>{morph.dataset.state='idle';morph.className='btn morph';},3000);
+};
+
+// ---------- tabs + shared axis ----------
+const tabs=[...document.querySelectorAll('#tabs button')],pill=document.querySelector('.pill'),panel=document.getElementById('panel');
+const copy=['A focused overview of the project.','Discovery → design → build → launch.','Fixed-price packages, no surprises.','Answers to the usual questions.'];
+let active=0;
+const placePill=()=>{const b=tabs[active];pill.style.width=b.offsetWidth+'px';pill.style.transform=`translateX(${b.offsetLeft}px)`;};
+const renderPanel=()=>{panel.innerHTML=`<h3 style="font-size:22px;margin-bottom:6px">${tabs[active].textContent}</h3><p style="color:var(--muted)">${copy[active]}</p>`;};
+renderPanel();placePill();addEventListener('resize',placePill);
+tabs.forEach((b,i)=>b.onclick=()=>{ if(i===active)return; const dir=i>active?'forward':'back';
+  tabs[active].setAttribute('aria-selected','false');active=i;b.setAttribute('aria-selected','true');placePill();
+  vt(renderPanel,[dir]);
+});
+
+// ---------- accordion ----------
+const acc=document.getElementById('acc');acc.querySelector('button').onclick=()=>acc.classList.toggle('open');
+
+// ---------- container transform ----------
+const items=[['Aspen Cleaners','linear-gradient(135deg,#d7c6a5,#7a6a4f)'],['Chetna Industries','linear-gradient(135deg,#e0b04b,#6b4a12)'],['Fanout API','linear-gradient(135deg,#7dd3fc,#4338ca)'],['Portfolio','linear-gradient(135deg,#fda4af,#9f1239)']];
+const grid=document.getElementById('grid'),detail=document.getElementById('detail'),scrim=document.getElementById('scrim');
+items.forEach(([t,bg],i)=>{const c=document.createElement('button');c.className='card';c.dataset.i=i;
+  c.innerHTML=`<div class="img" style="background:${bg}"></div><h3>${t}</h3>`;grid.appendChild(c);});
+let openCard=null;
+const name=(el,on)=>{el.style.viewTransitionName=on?'hero':'';el.querySelector('.img').style.viewTransitionName=on?'hero-img':'';el.querySelector('h3,h2').style.viewTransitionName=on?'hero-title':'';};
+grid.addEventListener('click',e=>{const c=e.target.closest('.card');if(!c)return;openCard=c;const [t,bg]=items[c.dataset.i];
+  name(c,true);
+  const tr=vt(()=>{name(c,false);detail.querySelector('.img').style.background=bg;detail.querySelector('h2').textContent=t;
+    detail.classList.add('on');scrim.classList.add('on');name(detail,true);});
+  if(tr)tr.finished.then(()=>name(detail,false)); else name(detail,false);
+});
+const closeDetail=()=>{if(!openCard)return;const c=openCard;name(detail,true);
+  const tr=vt(()=>{name(detail,false);detail.classList.remove('on');scrim.classList.remove('on');name(c,true);});
+  if(tr)tr.finished.then(()=>name(c,false)); else name(c,false); openCard=null;};
+document.getElementById('close').onclick=closeDetail;scrim.onclick=closeDetail;
+addEventListener('keydown',e=>{if(e.key==='Escape')closeDetail();});
+
+// ---------- screen transitions ----------
+let page=1;const label=document.getElementById('pageLabel');const nextPage=()=>{page++;label.textContent='Page '+page;};
+document.getElementById('theme').onclick=e=>{
+  const x=e.clientX,y=e.clientY,r=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y)),root=document.documentElement;
+  if(!document.startViewTransition||reduce){root.classList.toggle('dark');return;}
+  root.classList.add('circle-vt');
+  const t=document.startViewTransition(()=>root.classList.toggle('dark'));
+  t.ready.then(()=>root.animate({clipPath:[`circle(0px at ${x}px ${y}px)`,`circle(${r}px at ${x}px ${y}px)`]},{duration:700,easing:'cubic-bezier(.76,0,.24,1)',pseudoElement:'::view-transition-new(root)'}));
+  t.finished.finally(()=>root.classList.remove('circle-vt'));
+};
+const overlay=document.getElementById('overlay');
+document.getElementById('layers').onclick=async()=>{
+  if(reduce){nextPage();return;}
+  overlay.innerHTML='<div class="layer"></div><div class="layer"></div><div class="layer"></div>';
+  const L=[...overlay.children],ease='cubic-bezier(.76,0,.24,1)';
+  await Promise.all(L.map((l,i)=>l.animate([{transform:'translateY(100%)'},{transform:'translateY(0)'}],{duration:700,delay:i*100,easing:ease,fill:'forwards'}).finished));
+  nextPage();
+  await Promise.all(L.map((l,i)=>l.animate([{transform:'translateY(0)'},{transform:'translateY(-100%)'}],{duration:700,delay:(L.length-1-i)*100,easing:ease,fill:'forwards'}).finished));
+  overlay.innerHTML='';
+};
+document.getElementById('curveWipe').onclick=async()=>{
+  if(reduce){nextPage();return;}
+  overlay.innerHTML='<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path fill="#141414"/></svg>';
+  const p=overlay.querySelector('path'),
+    seq=['M0 100 V100 Q50 100 100 100 V100 z','M0 100 V50 Q50 0 100 50 V100 z','M0 100 V0 Q50 0 100 0 V100 z'],
+    out=['M0 0 V100 Q50 100 100 100 V0 z','M0 0 V50 Q50 100 100 50 V0 z','M0 0 V0 Q50 0 100 0 V0 z'];
+  const anim=(a,b,dur,easing)=>p.animate([{d:`path("${a}")`},{d:`path("${b}")`}],{duration:dur,easing,fill:'forwards'}).finished;
+  p.setAttribute('d',seq[0]);
+  await anim(seq[0],seq[1],450,'cubic-bezier(.5,0,.75,0)');await anim(seq[1],seq[2],250,'cubic-bezier(.25,1,.5,1)');
+  nextPage();
+  await anim(out[0],out[1],300,'cubic-bezier(.5,0,.75,0)');await anim(out[1],out[2],450,'cubic-bezier(.25,1,.5,1)');
+  overlay.innerHTML='';
+};
+document.getElementById('fadeThrough').onclick=()=>{
+  const s=document.createElement('style');s.id='ft';
+  s.textContent='::view-transition-old(root){animation:90ms cubic-bezier(.4,0,1,1) both vt-fade-out}::view-transition-new(root){animation:210ms cubic-bezier(0,0,.2,1) 90ms both ftin}@keyframes ftin{from{opacity:0;transform:scale(.92)}}';
+  document.head.appendChild(s);const t=vt(nextPage);
+  (t?t.finished:Promise.resolve()).finally(()=>s.remove());
+};
+</script>
+</body>
+</html>

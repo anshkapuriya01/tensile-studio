@@ -1,0 +1,37 @@
+.work,
+.process {
+  padding-top: clamp(72px, 12vw, 140px);
+}
+
+.work__grid,
+.process__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.4vw, 18px);
+  align-items: stretch;
+}
+
+.work__grid .tilt-card {
+  min-height: 240px;
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+}
+
+.work__sector {
+  align-self: start;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  transform: translateZ(10px);
+}
+
+@media (max-width: 820px) {
+  .work__grid,
+  .process__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .work__grid .tilt-card {
+    min-height: 200px;
+  }
+}
