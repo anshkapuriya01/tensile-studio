@@ -3211,7 +3211,7 @@ dependencies = [
 
 [[package]]
 name = "tensile-app"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "tensile-core"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "tensilectl"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "chrono",
