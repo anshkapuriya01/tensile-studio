@@ -120,13 +120,23 @@ pub fn section(ui: &mut Ui, s: &mut State) {
     let plan_help = match &me {
         None if s.cloud.busy => "Checking your plan…".to_string(),
         None => "Couldn't check the plan.".to_string(),
+        Some(m) if m.plan.active && m.plan.is_complimentary() => match m.plan.comped_until {
+            // The admin app's "until removed" grant is stored as 1 Jan 2100.
+            Some(c) if c < 4_102_444_800_000 - 86_400_000 => format!("Free access until {}.", when(c)),
+            _ => "Free access.".into(),
+        },
+        Some(m) if m.plan.active && m.plan.is_app_store() => match m.plan.renews_at {
+            Some(r) if m.plan.status == "cancelled" => format!("Active through the App Store until {} (auto-renew off). Manage it on your iPhone.", when(r)),
+            Some(r) => format!("Active through the App Store · renews {}. Manage it on your iPhone.", when(r)),
+            None => "Active through the App Store. Manage it on your iPhone.".into(),
+        },
         Some(m) if m.plan.active => match m.plan.renews_at { Some(r) if m.plan.status == "cancelled" => format!("Active until {} (cancelled).", when(r)), Some(r) => format!("Active · renews {}.", when(r)), None => "Active.".into() },
         Some(m) => match m.plan.status.as_str() { "on_hold" => "On hold: the last payment didn't go through.".into(), "expired" | "cancelled" => "Ended.".into(), "failed" => "The payment failed.".into(), _ => "Not subscribed.".into() },
     };
     row(ui, "Tensile Cloud plan · $5/month", &plan_help, |ui| {
         let active = s.cloud.plan_active();
         if active {
-            if me.as_ref().is_some_and(|m| m.plan.manageable) && w::quiet_small(ui, "Manage billing", TEXT, true).clicked() { s.cloud_manage_billing(); }
+            if me.as_ref().is_some_and(|m| m.plan.web_billing_manageable()) && w::quiet_small(ui, "Manage billing", TEXT, true).clicked() { s.cloud_manage_billing(); }
         } else if w::primary(ui, "Subscribe", me.is_some()).clicked() { s.cloud_open_billing(now); }
         if me.as_ref().is_some_and(|m| m.plan.mode == "test_mode") { w::chip(ui, "test mode", AMBER, false).on_hover_text("Dodo Payments is in test mode: use a test card; nothing is charged."); }
         if w::icon(ui, "⟳", 24.0, false).on_hover_text("Check again").clicked() { s.cloud_refresh(); }

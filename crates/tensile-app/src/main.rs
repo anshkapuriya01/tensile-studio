@@ -11,6 +11,11 @@ mod widgets;
 mod updater;
 mod paste;
 mod cloud;
+mod terminal;
+mod icons;
+mod anim;
+mod logos;
+mod media;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use state::{Section, State};
@@ -19,6 +24,11 @@ use theme::*;
 struct App {
     state: State,
     snap: Option<snapshot::Driver>,
+    /// `TENSILE_START_MINIMIZED=1`: minimize the real window a couple of seconds after launch — once linking and
+    /// the relay have had a chance to come up, same as a real user opening the app and then minimizing it — so a
+    /// test can prove the app still answers Tensile Cloud while genuinely minimized (not a simulated flag; the OS
+    /// really miniaturizes it).
+    minimize_at: Option<std::time::Instant>,
 }
 
 impl App {
@@ -29,7 +39,10 @@ impl App {
         state.fonts_loaded = loaded;
         if let Ok(ws) = std::env::var("TENSILE_WORKSPACE") { state.open_workspace(ws.into()); }
         if let Ok(sec) = std::env::var("TENSILE_SECTION") { if let Some(s) = section_named(&sec) { state.section = s; } }
-        App { state, snap: snapshot::Driver::from_env() }
+        let minimize_at = (std::env::var("TENSILE_START_MINIMIZED").as_deref() == Ok("1"))
+            .then(|| std::time::Instant::now() + std::time::Duration::from_secs(2));
+        if minimize_at.is_some() { cc.egui_ctx.request_repaint_after(std::time::Duration::from_secs(2)); }
+        App { state, snap: snapshot::Driver::from_env(), minimize_at }
     }
 }
 
@@ -65,13 +78,19 @@ fn shortcuts(ctx: &egui::Context, s: &mut State) {
     if sc(cmd, Key::O) { s.choose_workspace(); }
     if sc(cmd, Key::N) { s.show_new_project = true; }
     if sc(cmd, Key::B) { s.show_explorer = !s.show_explorer; }
+    if sc(cmd, Key::J) { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
     if sc(cmd_shift, Key::R) { s.refresh_agents(); }
+    if s.viewer.is_some() { return; }
     if sc(Modifiers::NONE, Key::Escape) {
         if s.preview.is_some() { s.preview = None; } else if s.correction.is_some() { s.correction = None; }
     }
-    // Files dropped on the window become attachments.
+    // Files dropped on the window become attachments — unless the Library > Skills screen is open and showing a
+    // drop target of its own, in which case a dropped skill folder or .zip installs instead.
     let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-    if !dropped.is_empty() { s.add_attachments(dropped); }
+    if !dropped.is_empty() {
+        if s.section == state::Section::Library && s.library_tab == state::LibraryTab::Skills { s.install_skill_paths(dropped); }
+        else { s.add_attachments(dropped); }
+    }
     paste_files(ctx, s);
 }
 
@@ -110,12 +129,15 @@ impl eframe::App for App {
             FRAMES.fetch_add(1, Ordering::Relaxed);
         }
         let s = &mut self.state;
+        if self.minimize_at.is_some_and(|t| std::time::Instant::now() >= t) { self.minimize_at = None; ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
         s.poll(ctx);
+        let focused = ctx.input(|i| i.focused);
+        s.quotas_on_focus(focused);
         if let Some(d) = &mut self.snap { d.step(ctx, s); }
         shortcuts(ctx, s);
         if s.section != Section::Settings { s.settings_appeared(false); }
 
-        egui::TopBottomPanel::bottom("status").exact_height(26.0).frame(egui::Frame::new().fill(SHELL).inner_margin(egui::Margin::symmetric(14, 0)))
+        egui::TopBottomPanel::bottom("status").exact_height(30.0).frame(egui::Frame::new().fill(SHELL).inner_margin(egui::Margin::symmetric(10, 0)))
             .show_separator_line(false).show(ctx, |ui| {
                 let r = ui.max_rect();
                 ui.painter().hline(r.x_range().expand(14.0), r.top(), egui::Stroke::new(1.0_f32, HAIRLINE));
@@ -130,6 +152,16 @@ impl eframe::App for App {
         if s.preview.is_some() {
             egui::SidePanel::right("preview").default_width(620.0).width_range(360.0..=900.0).resizable(true)
                 .frame(egui::Frame::new().fill(BASE)).show(ctx, |ui| views::explorer::preview(ui, s));
+        }
+        // The terminal drawer (⌘J) under the open screen, between the sidebar and the side panels.
+        if s.show_terminal {
+            egui::TopBottomPanel::bottom("terminal").resizable(true).default_height(280.0).height_range(140.0..=900.0)
+                .frame(egui::Frame::new().fill(SHELL).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
+                .show_separator_line(true).show(ctx, |ui| {
+                    let focus = std::mem::take(&mut s.terminal_focus);
+                    let cwd = s.workspace.clone();
+                    if s.terminal.show(ui, cwd.as_deref(), focus) { s.show_terminal = false; }
+                });
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(CANVAS)).show(ctx, |ui| {
             let top = ui.max_rect();
@@ -155,7 +187,18 @@ impl eframe::App for App {
         views::cloud::sheet(ctx, s);
         views::cloud::confirm_sheet(ctx, s);
         views::update::install_overlay(ctx, s);
+        views::viewer::show(ctx, s);
         views::overlays::toasts(ctx, s);
+        if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-icons"))).unwrap_or(false) {
+            egui::Area::new(egui::Id::new("icon-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
+                egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(760.0); icons::sheet(ui); });
+            });
+        }
+        if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-logos"))).unwrap_or(false) {
+            egui::Area::new(egui::Id::new("logo-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
+                egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(760.0); logos::sheet(ui); });
+            });
+        }
         if let Some(d) = &mut self.snap { d.after(ctx); }
     }
 

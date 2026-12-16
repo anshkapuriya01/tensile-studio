@@ -3,7 +3,7 @@
 For SaaS and dev-tool marketing sites with an app behind login (landing + docs + dashboard).
 Every recipe here was run end to end and worked.
 
-## 1. Study reference sites before designing (when Ansh names sites to copy)
+## 1. Study reference sites before designing (when the user names sites to copy)
 
 1. Named browser session (`session="redesign"`), `Emulation.setDeviceMetricsOverride` 1440x900,
    `Page.bringToFront` + focus emulation, then capture one JPEG per 900px of scroll into

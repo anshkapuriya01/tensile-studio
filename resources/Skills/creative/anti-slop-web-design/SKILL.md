@@ -2,55 +2,55 @@
 name: anti-slop-web-design
 description: Use when designing, building or redesigning a website.
 version: 1.0.0
-author: Tensile (for Ansh Kapuriya)
+author: Tensile
 license: MIT
 metadata:
   tensile:
     tags: [web-design, frontend, anti-slop, redesign]
-    related_skills: [frontend-design, design-taste-frontend, redesign-existing-projects, avoid-ai-design, impeccable, animate, client-outreach-challenge]
+    related_skills: [frontend-design, design-taste-frontend, redesign-existing-projects, avoid-ai-design, impeccable, animate]
 ---
 
-# Anti-slop web design (Ansh's notes, learned 14 Oct 2026)
+# Anti-slop web design (notes, learned 14 Oct 2026)
 
 ## When to Use
 
-Any website, landing page, preview redesign or page review for Ansh or his
+Any website, landing page, preview redesign or page review for the user or his
 clients, and whenever a page "looks AI-made".
 
 My own map of what to use where when building a website that must not look
-AI-generated. Sources are all from 14 Aug 2026 or later (Ansh's rule: no data
+AI-generated. Sources are all from 14 Aug 2026 or later (The user's rule: no data
 older than 2 months); dated list in `references/sources.md`. Ready-to-paste
 prompts in `references/prompt-templates.md`.
 
-## Gate (Ansh's rule)
+## Gate (The user's rule)
 
 **Before designing any website: visit Awwwards references (mandatory, every time).** See
-`references/ansh-rules.md` "Mandatory for every website".
+`references/house-rules.md` "Mandatory for every website".
 
-**His hard frontend rules beat everything** (top of `references/ansh-rules.md`): no horizontal scrolling,
+**The user's hard frontend rules beat everything** (top of `references/house-rules.md`): no horizontal scrolling,
 no stroked cards, no translucent/opacity cards, no numbered cards, no claims or stats in the hero, no
 testimonial showcase or reveal-on-scroll, no hero split into image + text halves, exactly one hero CTA.
 
 **His AI-slop kill list and premium recipe apply to every site and app he builds** (20 named bans plus
 premium moves: monumental sans, cutout over the type, one light with one real shadow, Swiss grid with
 ~60% empty space, one living hero moment; the old corner stats and glass dock are banned by the hard rules). Read the top section of
-`references/ansh-rules.md` before the plan pass and put the bans in every build prompt.
+`references/house-rules.md` before the plan pass and put the bans in every build prompt.
 
-**His own apps and tools take the Tensile dashboard theme** (palette, fonts, radius read live from
-the running dashboard), not a direction I invent. See `references/ansh-rules.md` "His own apps".
+**The user's own apps and tools take their dashboard theme** (palette, fonts, radius read live from
+the running dashboard), not a direction I invent. See `references/house-rules.md` "Own apps".
 
 When learning more design, use sources with real content (practitioners' own
 essays and free books, research groups, free university courses, maker-written
 case studies), not pages that just rank for the topic (listicles, agency blogs,
-content farms). Ansh's rule.
+content farms). The user's rule.
 
-**Study runs, done economically (Ansh: limits are tight):**
+**Study runs, done economically (The user: limits are tight):**
 - One batched round of ~10 searches, then read the 10–15 best pages; save every
   extract to `~/.tensile/cache/scratch/<topic>/` with an `index.json` and re-read
   from disk instead of fetching again. Prefer the HTML version or abstract over a
   large PDF: one slow PDF extract can stall a run until it is killed.
 - Write the notes as the next numbered file in `references/learning/` (dated sources
-  list at the end, then a "what this changes in Ansh's work" section), and add a row
+  list at the end, then a "what this changes in the user's work" section), and add a row
   to the Deep notes table below.
 - Long studies run as one-shot cron jobs scheduled away from the outreach slots
   (13:30, 15:00, 19:30, 21:00, 23:30 IST), never in parallel with them, and never
@@ -58,10 +58,10 @@ content farms). Ansh's rule.
 - Check the official vendor skill exists before writing your own notes on a library
   (`npx -y skills@latest add <org>/<repo> -l` lists them; GSAP's are installed).
 
-Learning phase. **Never build or send a client site or preview without Ansh's
+Learning phase. **Never build or send a client site or preview without the user's
 explicit permission.** Practice pages go in `~/.tensile/cache/scratch/design-lab/`.
-When Ansh sends his own redesign / interaction rules, save them to
-`references/ansh-rules.md`; they override everything in this file.
+When the user sends his own redesign / interaction rules, save them to
+`references/house-rules.md`; they override everything in this file.
 
 ## What "AI slop" is
 
@@ -115,7 +115,7 @@ They are slop only when nobody chose them.
    dislikes. A one-line prompt makes the model guess [B1][M1].
 2. **Ground it in the subject.** Distinct choices come from the business's own
    world: its trade, materials, place, artefacts (menu, ticket, invoice) [A2][S1].
-   For Ansh's clients: the salon's chairs, the garage's bays, the clinic's street.
+   For the user's clients: the salon's chairs, the garage's bays, the clinic's street.
 3. **References, not adjectives.** "Premium" and "modern" mean nothing. Give 3–6
    reference images, each captioned with the ONE thing to take from it, plus a
    rough layout sketch [M1][M2].
@@ -143,12 +143,12 @@ They are slop only when nobody chose them.
 9. **Accessibility and real-journey pass:** contrast, focus states, keyboard,
    tap targets, forms with bad input, phone and desktop [M1][M2].
 10. **Honesty:** never invent reviews, awards, prices or availability [M1]. Same
-    rule as Ansh's outreach.
+    rule as the outreach copy.
 
 ## Which skill to use where
 
 One main style engine per page. Stacking design skills gives clashing rules
-[M1][M3]. Ansh's rules beat every skill.
+[M1][M3]. The user's rules beat every skill.
 
 | Job | Use | Notes |
 | --- | --- | --- |
@@ -180,9 +180,9 @@ matching file before the job, not all of them.
 | Interactive touches, motion timings and easing, reduced motion, signature interactions (before/after slider, booking drawer, price estimator) | `06-interaction-motion.md` §2, §4, §7 |
 | Building it: intrinsic/fluid layout, broken-grid CSS, art-directed images, modern CSS, defensive CSS, speed targets, file structure | `08-web-craft.md` |
 | Typography | `01-typography.md` (faces by role, pairing, Utopia scale tokens, tracking/leading, placement, loading, 20 mistakes) |
-| Colour formula with real hex palettes, client style menu, vibe-coded ban list + launch checklist, poster moves, free design archives | `10-reels.md` (6 Instagram reels Ansh sent) |
+| Colour formula with real hex palettes, client style menu, vibe-coded ban list + launch checklist, poster moves, free design archives | `10-reels.md` (6 Instagram reels studied) |
 | SaaS / dev-tool site with docs and a dashboard: studying reference sites, logo PNG -> SVG, previewing signed-in screens with a mock API, brand-mark visuals (orbit, before/after windows, flow), strict-CSP rules, page generator, example cards, key rows, per-key usage analytics (D1 counters + dashboard charts) | `../product-site-recipes.md` (in `references/`, not `learning/`) |
-| Every page (Ansh, 26 Nov 2026: use always): image and type craft (one light, real contact/cast shadows, cutouts over type, blend modes, masks, perspective warps, retouching, exposure/WB/grade, matching a photo set) | `../craft/photoshop-design/SKILL.md` + its `references/`; Pillow tool `scripts/imgfx.py` (wb, tone, curve, denoise, sharpen, grain, vignette, dodgeburn, harden, shadow, warp, blend, palette; re-runs itself via `uv` if Pillow is missing) |
+| Every page (26 Nov 2026: use always): image and type craft (one light, real contact/cast shadows, cutouts over type, blend modes, masks, perspective warps, retouching, exposure/WB/grade, matching a photo set) | `../craft/photoshop-design/SKILL.md` + its `references/`; Pillow tool `scripts/imgfx.py` (wb, tone, curve, denoise, sharpen, grain, vignette, dodgeburn, harden, shadow, warp, blend, palette; re-runs itself via `uv` if Pillow is missing) |
 | Every page with motion (use always): curve and duration tokens, the full easing catalogue (sine to expo, back, circ, springs, bounce, elastic, steps), morphs (FLIP, View Transitions, clip-path, SVG path, @property gradients) | `../craft/motion-easing/SKILL.md` + its `references/` (curves catalogue, morphs, `tokens.css`); custom springs: `scripts/easing.py spring --stiffness N --damping N` |
 | Scroll-based animation: CSS scroll/view timelines and support, GSAP ScrollTrigger (pin, scrub, snap, batch, matchMedia), Lenis, sticky scrollytelling, image sequences, NN/g scrolljacking rules, which tool when, worked sticky-card + scrolling-captions recipe (§9) | `11-scroll-animation.md` + GSAP's official skills `gsap-scrolltrigger`, `gsap-timeline`, `gsap-core`, `gsap-performance` |
 
@@ -200,7 +200,7 @@ Key lessons that change how I work:
 - **Motion budget:** no entrance animation on every section; spend it on one
   interaction that does a job; UI transitions under 300 ms (`06`).
 - **Time reality:** the full process is about 10–14 h per site (`04` §7). For the
-  $40 free-first offer, ask Ansh how lean to go before building previews.
+  $40 free-first offer, ask the user how lean to go before building previews.
 
 ## Detector commands (all tested 14 Oct 2026 on a deliberately sloppy page)
 
@@ -235,13 +235,13 @@ All four also accept a URL, so they can audit a prospect's live site too.
 - Lenis `scrollTo(el)` already subtracts the html `scroll-padding-top`; adding a header offset as
   well (or a section `scroll-margin-top`) lands anchors a header-height too low.
 - Live pixel effects over photos: draw the full-resolution photo and put blocks/particles on top.
-  A photo downsampled to cells and scaled back up reads as blur (Ansh rejected it).
+  A photo downsampled to cells and scaled back up reads as blur (The user rejected it).
 - Pinned scroll scenes: scale the pinned object to fit the screen (`scale: var(--fit)`, computed in
   JS from the height left after the caption, and from a fixed design width on phones). Otherwise
   the card is cut off on short laptops and phones.
 - Screenshots right after an instant scroll can catch reveal transitions half-faded; wait ~1 s.
 - A fade-in keyframe ending at `opacity: 1` overrides a layer's own low `opacity` (a .07 tint band rendered as solid colour). Give tints `fill-opacity`/rgba and let the animation own `opacity`.
-- GPT Image runs: before a batch, one test call; a 429 `credit_balance_exhausted` is not billed and can't be retried, so stop and ask Ansh to top up. Keep a reusable `gen.py` (generate + edit, logs every call to calls.log) and run parallel jobs from a .sh with `background=true, notify=true`. For a before/after pair (intact vs broken part), generate one and make the second with `/v1/images/edits` from it: framing stays identical (mean pixel diff ~4 on unchanged areas), so a crossfade reads as the object changing.
+- GPT Image runs: before a batch, one test call; a 429 `credit_balance_exhausted` is not billed and can't be retried, so stop and ask the user to top up. Keep a reusable `gen.py` (generate + edit, logs every call to calls.log) and run parallel jobs from a .sh with `background=true, notify=true`. For a before/after pair (intact vs broken part), generate one and make the second with `/v1/images/edits` from it: framing stays identical (mean pixel diff ~4 on unchanged areas), so a crossfade reads as the object changing.
 - Placing hotspots/targets on generated photos: `vision_analyze` refuses coordinate questions. Find a uniquely coloured object with a PIL HSV mask centroid; for the rest, draw a labelled 10% grid with PIL and ask `scripts/vis.py`.
 - Snow/particles over a hero photo read as "dust" to reviewers when scattered across the sky. Keep them to the band where the scene has wind (ridge, cloud sea), draw short streaks along the motion, and fade them out toward the copy.
 - Real product UIs inside a generated photo: never let the image model draw the UI. Ask it (an edit of
@@ -249,7 +249,7 @@ All four also accept a URL, so they can audit a prospect's live site too.
   bezels", find each screen as a connected green component, take its corners (min/max of x+y and x-y),
   warp real browser screenshots in with PIL `Image.PERSPECTIVE`, grow the mask 2px, damp white UIs to
   ~0.65 brightness with a warm tint, blur 0.45px, add a soft glow and grain, and desaturate leftover
-  green spill (`scripts`: `~/Amplfyd-site/design/source-images/composite.py`). Ask the edit for any wall
+  green spill (keep the script as `composite.py` next to the source images). Ask the edit for any wall
   text with the exact strings; gpt-image-2.6 spelled ML terms and formulas correctly. A later
   time-of-day edit must say "keep the four green screens unchanged", then composite again.
 - Screens in a wide hero photo are too small to read: add annotation polygons from the same corner
@@ -276,7 +276,7 @@ All four also accept a URL, so they can audit a prospect's live site too.
   frame drops to ~8 fps there while idle pages hit 60. Judge canvas cost by the JS time, not that frame rate;
   still keep big canvases cheap (dpr <= 1.5, soft effects like steam at half resolution, redraw only while moving).
 - GPT Image calls at quality high take 1-3 min and this network drops some (reset/timeouts). Use a 600 s
-  timeout, max 3 parallel, and count only delivered images; tell Ansh dropped requests may still be billed.
+  timeout, max 3 parallel, and count only delivered images; tell the user dropped requests may still be billed.
   Generate one test image before spending the rest of a budget. Transparent cutouts: send
   `background: "transparent"` + png and describe ONLY the isolated object (any backdrop in the prompt
   overrides the parameter); restate one shared look (hanger, light, lens, scale, hook at top centre)
@@ -318,7 +318,7 @@ All four also accept a URL, so they can audit a prospect's live site too.
   is the middle) and place them `position: absolute; inset: X%; object-fit: contain`; flex centring of
   a bbox-cropped cutout still looks off because the shape's mass is not the box centre.
 - Decorative overlays on photo cards (a diagonal glass streak, a progress bar inside the frame) read as a
-  "strap"/defect to Ansh. Keep card glass to one faint top-left highlight; put progress outside or drop it.
+  "strap"/defect to the user. Keep card glass to one faint top-left highlight; put progress outside or drop it.
 - Homebrew ffmpeg has no WebP encoder; use `~/.tensile/tools/ffmpeg-9.0.1-darwin-arm64/ffmpeg -c:v libwebp`.
 - taste `lint.mjs` flags `mask`/`radial-gradient` used for zigzag, scallop and notch edges and dot
   leaders as gradients. Add `/* taste-skill-ignore */` on those lines only.
@@ -328,10 +328,10 @@ All four also accept a URL, so they can audit a prospect's live site too.
   bottom: 0; z-index: 0`, last section `z-index: 1` with a solid ground), or the inspector reports
   the footer pinned and covered across the whole page. The reveal itself still trips
   `covered-text`; run with `--allow covered-text` and say so.
-- Preview for Ansh's phone: `python3 -m http.server 5173 --bind 0.0.0.0` (background) and give
+- Preview for the user's phone: `python3 -m http.server 5173 --bind 0.0.0.0` (background) and give
   `http://<ipconfig getifaddr en0>:5173` plus localhost.
 
-- Watching a video (Ansh sends Instagram reels to learn from): `yt-dlp --write-info-json`
+- Watching a video (The user sends Instagram reels to learn from): `yt-dlp --write-info-json`
   (installed with `uv tool install yt-dlp`) downloads public reels without login; read the
   caption/uploader/date from the info JSON. ffmpeg `fps=2` frames, tile 8 per sheet
   (`tile=4x2`) for the overview, then pull the key moments at FULL resolution
@@ -365,7 +365,7 @@ All four also accept a URL, so they can audit a prospect's live site too.
   Chrome.app; set CHROME_PATH if not).
 - taste-skill bans every gradient, shadow and thin rule; `frontend-design` allows
   them when chosen. When they disagree, follow the main engine for that page and
-  Ansh's rules above both.
+  the user's rules above both.
 - Images: use the client's own photos and logo for previews. Any found image must
   be licensed for use. Technical/dev-tool sites use the tools' real brand marks and
   diagrams built from them, not generated photos (`references/product-site-recipes.md` §4).

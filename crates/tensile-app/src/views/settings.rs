@@ -6,42 +6,136 @@ use crate::state::{self, KeyRowInfo, State, IMAGE_MODELS};
 use crate::theme::{self as t, *};
 use crate::views;
 use crate::widgets as w;
+use crate::icons::{self, Ic};
 use eframe::egui::{self, vec2, CornerRadius, Id, Ui};
 use tensile_core::permissions::{ControlKind, ControlPolicy};
 use tensile_core::PermissionMode;
 
+/// The settings pages: nav label, the section title it replaces (snapshot driver and the sidebar's Cloud row), icon,
+/// one line about it.
+pub const PAGES: [(&str, &str, Ic, &str); 9] = [
+    ("Agents", "agents", Ic::Bot, "Permission, default agent, how many chats run at once, where projects go."),
+    ("Model keys", "cloud model keys", Ic::Key, "API keys for cloud models, kept in the macOS Keychain."),
+    ("Service keys", "search and service keys", Ic::Globe, "Web search, scraping, voice and image services the agents can use."),
+    ("Agent tools", "agent tools", Ic::Package, "Installers, MarkItDown, images, the browser and what agents may control."),
+    ("Context", "context", Ic::Compact, "When long chats are compacted so they cost fewer tokens."),
+    ("Memory", "memory", Ic::BookOpen, "What agents remember between chats."),
+    ("Cloud", "cloud", Ic::Cloud, "Reach this Mac from your phone or a browser."),
+    ("Updates", "updates", Ic::Download, "New versions of Tensile Studio."),
+    ("About", "about", Ic::Info, "Version and where Tensile keeps its files."),
+];
+
 pub fn show(ui: &mut Ui, s: &mut State) {
     s.settings_appeared(true);
+    // `snapshot-scroll-to` (the snapshot driver, the sidebar's Cloud row) opens the page with that title, once.
+    if let Some(t) = ui.data(|d| d.get_temp::<String>(Id::new("snapshot-scroll-to"))) {
+        if let Some(i) = PAGES.iter().position(|p| p.0.eq_ignore_ascii_case(&t) || p.1.eq_ignore_ascii_case(&t)) { s.settings_page = i; }
+        ui.data_mut(|d| d.remove_temp::<String>(Id::new("snapshot-scroll-to")));
+    }
+    let page = s.settings_page.min(PAGES.len() - 1);
     views::page_header(ui, "Preferences", "Settings", Some("Saved as you change them."), |_| {});
     w::hairline(ui);
-    egui::ScrollArea::vertical().id_salt("settings").auto_shrink([false, false]).show(ui, |ui| {
-        w::centered(ui, 820.0, 28.0, |ui| {
-            ui.add_space(18.0);
+    // A navigation rail on the left (its highlight slides between pages like a blob), the page on the right.
+    let full = ui.available_rect_before_wrap();
+    let rail_w = 214.0;
+    let rail = egui::Rect::from_min_size(full.min, vec2(rail_w, full.height()));
+    let content = egui::Rect::from_min_max(egui::pos2(full.left() + rail_w, full.top()), full.max);
+    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(14.0, 16.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    if let Some(i) = nav(&mut rui, page) { if i != page { s.settings_page = i; } }
+    ui.painter().vline(content.left(), content.y_range(), egui::Stroke::new(1.0_f32, HAIRLINE));
+    // The new page slides in from the side it lies on (below for later pages, above for earlier ones) and settles
+    // with a small bounce.
+    let ctx = ui.ctx().clone();
+    let last_id = Id::new("settings-last-page");
+    let last: usize = ctx.data(|d| d.get_temp(last_id)).unwrap_or(page);
+    if last != page {
+        ctx.data_mut(|d| d.insert_temp(last_id, page));
+        crate::anim::set(&ctx, Id::new("settings-slide"), if page > last { 40.0 } else { -40.0 });
+    }
+    let dy = crate::anim::spring(&ctx, Id::new("settings-slide"), 0.0, crate::anim::BOUNCY);
+    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content.translate(vec2(0.0, dy))).layout(egui::Layout::top_down(egui::Align::Min)));
+    cui.set_clip_rect(content.intersect(ui.clip_rect()));
+    egui::ScrollArea::vertical().id_salt(("settings", page)).auto_shrink([false, false]).show(&mut cui, |ui| {
+        // Left-aligned next to the rail (a centred column left a gap that read as a misalignment).
+        let avail = ui.available_rect_before_wrap();
+        let col = egui::Rect::from_min_size(avail.min + vec2(32.0, 0.0), vec2((avail.width() - 64.0).clamp(300.0, 780.0), avail.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(col).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.set_width(col.width());
+            ui.add_space(22.0);
             ui.spacing_mut().item_spacing.y = 14.0;
-            section(ui, "Agents", |ui| agents(ui, s));
-            section(ui, "Cloud model keys", |ui| keys(ui, s, true));
-            section(ui, "Search and service keys", |ui| keys(ui, s, false));
-            section(ui, "Agent tools", |ui| tools(ui, s));
-            section(ui, "Context", |ui| context(ui, s));
-            section(ui, "Memory", |ui| memory(ui, s));
-            section(ui, "Cloud", |ui| crate::views::cloud::section(ui, s));
-            section(ui, "Updates", |ui| updates(ui, s));
-            section(ui, "About", |ui| about(ui, s));
+            let (title, _, ic, blurb) = PAGES[page];
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, soft(34.0, 26.0), RAISED2);
+                let bounce = crate::anim::spring_from(ui.ctx(), Id::new(("settings-icon", page)), 0.4, 1.0, crate::anim::WOBBLE);
+                icons::paint_xf(ui.painter(), egui::Rect::from_center_size(r.center(), vec2(17.0, 17.0)), ic, TEXT, icons::Xf { rot: 0.0, sx: bounce, sy: bounce });
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    w::text(ui, title, t::display(19.0), TEXT);
+                    w::text(ui, blurb, t::ui(11.5), TEXT3);
+                });
+            });
+            w::card(ui, 18, |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                match page {
+                    0 => agents(ui, s),
+                    1 => keys(ui, s, true),
+                    2 => keys(ui, s, false),
+                    3 => tools(ui, s),
+                    4 => context(ui, s),
+                    5 => memory(ui, s),
+                    6 => crate::views::cloud::section(ui, s),
+                    7 => updates(ui, s),
+                    _ => about(ui, s),
+                }
+            });
             ui.add_space(30.0);
             crate::widgets::snapshot_scroll_end(ui);
         });
     });
 }
 
-fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
-    let r = w::eyebrow(ui, title);
-    // Snapshot driver: `settings:<section title>` scrolls this section to the top.
-    // `snapshot-scroll-to` (the snapshot driver, the sidebar's Cloud row) scrolls this section to the top, once.
-    if ui.data(|d| d.get_temp::<String>(Id::new("snapshot-scroll-to"))).is_some_and(|t| t.eq_ignore_ascii_case(title)) {
-        r.scroll_to_me(Some(egui::Align::TOP));
-        ui.data_mut(|d| d.remove_temp::<String>(Id::new("snapshot-scroll-to")));
+/// The settings rail: one row per page. The highlight is a blob that springs to the chosen row, stretching while it
+/// travels; icons wiggle when the pointer arrives and bounce when picked.
+fn nav(ui: &mut Ui, page: usize) -> Option<usize> {
+    let ctx = ui.ctx().clone();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let row_h = 36.0;
+    let gap = 4.0;
+    let top = ui.cursor().top();
+    let left = ui.cursor().left();
+    let width = ui.available_width();
+    let id = Id::new("settings-nav");
+    // The blob: its top and its height spring separately, so it stretches toward where it is going.
+    let target = (row_h + gap) * page as f32;
+    let y = crate::anim::spring(&ctx, id.with("y"), target, crate::anim::BOUNCY);
+    let lead = crate::anim::spring(&ctx, id.with("lead"), target, crate::anim::Spring { stiffness: 620.0, damping: 30.0 });
+    let (y0, y1) = (y.min(lead), y.max(lead) + row_h);
+    let blob = egui::Rect::from_min_max(egui::pos2(left, top + y0), egui::pos2(left + width, top + y1));
+    ui.painter().rect_filled(blob, CornerRadius::same(11), LIFT);
+    // A bright notch on the left edge of the blob.
+    let notch = egui::Rect::from_min_size(egui::pos2(left + 4.0, blob.center().y - 7.0), vec2(3.0, 14.0));
+    ui.painter().rect_filled(notch, CornerRadius::same(2), ACCENT);
+    let mut picked = None;
+    for (i, (label, _, ic, _)) in PAGES.iter().enumerate() {
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), egui::Sense::click());
+        let active = i == page;
+        let hover = resp.hovered();
+        if hover && !active { ui.painter().rect_filled(rect, CornerRadius::same(11), RAISED); }
+        let rot = crate::anim::wiggle(&ctx, resp.id, hover, resp.clicked());
+        let pick = crate::anim::spring(&ctx, resp.id.with("pick"), if active { 1.0 } else { 0.0 }, crate::anim::WOBBLE);
+        let slide = crate::anim::spring(&ctx, resp.id.with("slide"), if hover && !active { 4.0 } else { 0.0 }, crate::anim::WOBBLE);
+        let fg = if active { TEXT } else if hover { TEXT } else { TEXT3 };
+        let s_ic = 1.0 + 0.18 * (pick - pick.clamp(0.0, 1.0)).abs() * 6.0;
+        icons::paint_xf(ui.painter(), egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0 + slide, rect.center().y), vec2(15.0, 15.0)), *ic, fg,
+            icons::Xf { rot, sx: s_ic, sy: s_ic });
+        ui.painter().text(egui::pos2(rect.left() + 40.0 + slide, rect.center().y), egui::Align2::LEFT_CENTER, *label, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg);
+        if hover { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if resp.clicked() { picked = Some(i); crate::anim::kick(&ctx, resp.id.with("pick"), 8.0); }
+        ui.add_space(gap);
     }
-    w::card(ui, 18, |ui| { ui.spacing_mut().item_spacing.y = 12.0; add(ui); });
+    picked
 }
 
 /// Label + help on the left, control on the right.

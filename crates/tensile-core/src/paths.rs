@@ -30,9 +30,13 @@ pub fn tools_dir() -> PathBuf { tensile_dir("tools") }
 pub fn cache_dir() -> PathBuf { tensile_dir("cache") }
 pub fn scratch_dir() -> PathBuf { cache_dir().join("scratch") }
 
-/// `~/Library/Application Support/TensileStudio`.
+/// `$TENSILE_APP_SUPPORT` or `~/Library/Application Support/TensileStudio` (settings.json). The override exists so
+/// testing against a second Tensile Cloud server never touches the real settings file — same idea as `TENSILE_HOME`.
 pub fn app_support() -> PathBuf {
-    let u = home().join("Library/Application Support/TensileStudio");
+    let u = match std::env::var("TENSILE_APP_SUPPORT") {
+        Ok(o) if !o.is_empty() => PathBuf::from(o),
+        _ => home().join("Library/Application Support/TensileStudio"),
+    };
     let _ = std::fs::create_dir_all(&u);
     u
 }

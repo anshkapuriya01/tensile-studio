@@ -1,6 +1,6 @@
 # 01 — Web typography for marketing sites
 
-Studied 23 Nov 2026 for Ansh, after he rejected Clash Grotesk 600 + Switzer + Commit Mono with a
+Studied 23 Nov 2026, after the user rejected Clash Grotesk 600 + Switzer + Commit Mono with a
 96px, -0.03em hero ("learn typography properly and use it wisely in the whole site").
 Sources are practitioners' own writing, free books and type-foundry docs; numbers in brackets
 point to the list at the end. Lines with no number are my own synthesis. The CSS values in §3
@@ -61,7 +61,7 @@ shouts at the same pitch everywhere.
 | Atkinson Hyperlegible Next (Google) | text/UI | legibility-first; for clinics, public services, older audiences |
 | JetBrains Mono / Commit Mono | mono | for data and code only; do not use as a "tech vibe" body |
 | General Sans (Fontshare) | text/UI sans | compact, rational; good body for a grotesque display [16] |
-| Cabinet Grotesk (Fontshare) | display sans | variable, heavy weights hold well at 800; it worked for Ansh before |
+| Cabinet Grotesk (Fontshare) | display sans | variable, heavy weights hold well at 800; it has worked before |
 | Gambetta / Erode / Sentient (Fontshare) | text + display serifs | contemporary serifs that work at both sizes [15] |
 | Zodiak / Boska (Fontshare) | display serif | high-contrast; headlines ≥40px only |
 | Supreme / Switzer / Satoshi (Fontshare) | text/UI sans | competent, but now very common (see below) |
@@ -78,7 +78,7 @@ that sits behind a marketing page.
 - Bricolage Grotesque 700 (heads, wdth ~85) + Bricolage at text opsz: one family, two voices.
 - Mona Sans condensed 800 (heads) + Mona Sans normal 400 (body): width contrast, same skeleton.
 - Cabinet Grotesk 800 (heads) + General Sans 400 (body) + tabular figures for numbers. This is
-  the accepted sans-only system from Ansh's past work (some of his clients banned serifs).
+  the accepted sans-only system from past work (some clients banned serifs).
 - IBM Plex Serif (heads) + Plex Sans (body) + Plex Mono (data): superfamily, zero risk.
 - Gambetta (heads + pull quotes) + Satoshi or Supreme (body), if serif is allowed.
 
@@ -122,7 +122,7 @@ font-size: clamp(size@min/16 rem, intercept/16 rem + slope×100 vi, size@max/16 
 Always use rem in the clamp so browser zoom still works (WCAG 1.4.4). Utopia-core flags steps
 that can't reach 200% zoom; keep max/min under about 2.5× [8][18].
 
-**Default for Ansh's sites** (375→1440, body 17→19px, ratio 1.2→1.25), calculated:
+**Default for these sites** (375→1440, body 17→19px, ratio 1.2→1.25), calculated:
 ```css
 :root{
  --step--2: clamp(0.7378rem, 0.7300rem + 0.0333vi, 0.7600rem); /* 11.8→12.2 label */
@@ -306,13 +306,13 @@ body{ font-family: "Body", "Body Fallback", system-ui, sans-serif; }
     ≥400 (350–400 on dark).
 20. Font flash or layout shift on load → self-host WOFF2, preload 1–2, metric-matched fallback.
 
-## What this changes in Ansh's work
+## What this changes in the work
 
 - **Typography comes first in every build.** Choose the body face and size, check it at 375 and
   1440, then build the scale. Hero drama comes last.
 - **Write a type brief before any CSS**: brand voice in 3 words → display face, text face, label
   treatment, and why. Name what was rejected (Clash 600 + Switzer, 96px, −0.03em) and how the new
-  pick differs. Check `ansh-rules.md` for client bans (one client banned serifs).
+  pick differs. Check `house-rules.md` for client bans (one client banned serifs).
 - **Cap the hero at 64–88px desktop / 40–51px phone** unless it is 1–3 concept words. Get
   emphasis from weight, width, italic and the counterpoint of small labels, not from more size.
 - **Paste in the default Utopia tokens (§3) and the tracking/leading tokens (§4)**; no

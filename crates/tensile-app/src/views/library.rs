@@ -33,6 +33,18 @@ fn skills(ui: &mut Ui, s: &mut State) {
     let dr = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(lr.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
     ui.painter().rect_filled(egui::Rect::from_min_size(avail.min, vec2(avail.width(), 1.0)), 0.0, HAIRLINE);
+    // A skill folder or .zip dropped anywhere on this tab installs it (not a chat attachment, see main.rs's
+    // drop handler) — the whole panel highlights while something is being dragged over the window, so it is
+    // obvious this screen is a drop target at all, not just a list.
+    let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+    if hovering_files {
+        ui.painter().rect_stroke(avail.shrink(2.0), CornerRadius::same(14), egui::Stroke::new(2.0_f32, WARM), egui::StrokeKind::Inside);
+        let pp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("skill-drop-hint")));
+        let card = egui::Rect::from_center_size(avail.center(), vec2(280.0, 70.0));
+        pp.rect_filled(card, CornerRadius::same(16), LIFT);
+        pp.text(card.center() - vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, "Drop to add as a skill", t::ui_m(13.0), TEXT);
+        pp.text(card.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "A folder with a SKILL.md, or a .zip of one", t::ui(10.5), TEXT3);
+    }
     let mut l = ui.new_child(egui::UiBuilder::new().max_rect(lr.shrink2(vec2(0.0, 1.0))));
     egui::ScrollArea::vertical().id_salt("skills").auto_shrink([false, false]).show(&mut l, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 14, top: 12, bottom: 20 }).show(ui, |ui| {
@@ -50,6 +62,11 @@ fn skills(ui: &mut Ui, s: &mut State) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 if w::link(ui, "⟳ Reload skills", t::ui(10.5), TEXT3).clicked() { s.reload_skills(); }
+                if w::link(ui, "+ Add skill…", t::ui(10.5), WARM).on_hover_text("Pick a folder with a SKILL.md in it (or drag one, or a .zip, onto this screen)").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().set_title("Choose a skill's folder (containing SKILL.md)").pick_folder() {
+                        s.install_skill_paths(vec![dir]);
+                    }
+                }
                 if w::link(ui, "↗ Open skills folder", t::ui(10.5), TEXT3).on_hover_text(bridge::tilde(&bridge::skills_dir().to_string_lossy())).clicked() { let _ = open::that(bridge::skills_dir()); }
             });
             ui.add_space(10.0);
@@ -307,10 +324,10 @@ fn usage(ui: &mut Ui, s: &mut State) {
             ui.set_width(ui.available_width().min(980.0));
             ui.horizontal(|ui| {
                 ui.allocate_ui(vec2(ui.available_width() - 110.0, 10.0), |ui| {
-                    w::wrap(ui, "Limits come from the CLIs themselves: Claude Code reports them during every run, Codex in its session files. Tokens and cost below are what Tensile measured, for every model.", t::ui(12.0), TEXT3);
+                    w::wrap(ui, "Limits come from the CLIs themselves: Tensile asks Claude Code, Codex and Grok Build each time it opens, and they report again during runs. Tokens and cost are what Tensile measured, for every model.", t::ui(12.0), TEXT3);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if s.quotas_loading { w::spinner(ui, 12.0); } else if w::quiet_small(ui, "Refresh", TEXT2, true).clicked() { s.refresh_quotas(); s.usage_today = None; }
+                    if s.quotas_loading { w::spinner(ui, 12.0); } else if w::quiet_small(ui, "Refresh", TEXT2, true).clicked() { s.refresh_quotas_live(); s.usage_today = None; s.usage_entries = None; }
                 });
             });
             ui.add_space(14.0);
@@ -318,6 +335,8 @@ fn usage(ui: &mut Ui, s: &mut State) {
             ui.add_space(8.0);
             views::quota::cards(ui, s);
             ui.add_space(18.0);
+            views::usage_chart::show(ui, s);
+            ui.add_space(22.0);
             let rows = s.usage_today.clone().unwrap_or_default();
             let (runs, input, output, cost) = rows.iter().fold((0, 0, 0, 0.0), |a, r| (a.0 + r.runs, a.1 + r.input, a.2 + r.output, a.3 + r.cost_usd));
             let tw = (ui.available_width() - 30.0) / 4.0;

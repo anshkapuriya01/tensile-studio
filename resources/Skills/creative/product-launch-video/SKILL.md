@@ -18,7 +18,7 @@ metadata:
 - The user hands you a reference video to model the new one on.
 - The work involves B-roll, a voiceover, music or SFX.
 
-Use this to make a launch or promo film for one of Ansh's products. Study a reference video,
+Use this to make a launch or promo film for a product. Study a reference video,
 write a short voiceover script, source real B-roll, rebuild the product UI as code-rendered
 scenes, mix music, voice and SFX, then render to MP4.
 
@@ -40,7 +40,7 @@ When the user asks for the "ElevenLabs MCP" and none is connected, call the Elev
   - No lens-flare or particle spam, and no cheesy staged stock acting.
   - If the reference contains a section like this, replace it rather than copy it.
 - **Take the theme from the product's own site.**
-  - Load the site's real CSS, fonts, logo and icon sprite from the local repo (e.g. `~/code-search/public`) into the scenes.
+  - Load the site's real CSS, fonts, logo and icon sprite from the local repo (e.g. `<repo>/public`) into the scenes.
   - Reuse its components: windows, chips, buttons, tickets, results tables.
   - Grade all B-roll toward the site's palette.
 - **Every on-screen or spoken claim must be true and checked.**
@@ -72,7 +72,7 @@ When the user asks for the "ElevenLabs MCP" and none is connected, call the Elev
    - End on a brand line and an end card with the URL.
    - Aim for about 11 lines and about 25 s of speech in a 44 s film.
    - For a film of 2 min or more: write about 29 lines (about 135 s of speech at speed 1.08). Open with a music-only cold open of 16 beats: strobe B-roll on every beat with Anton slam words, then a beat of black. Follow the site's own section order (old way, no setup, how it works, limits, agents, use cases, pricing). Give every feature beat one true detail from the site or README. Show use cases with the site's recorded demo searches and their real top results.
-   - Write the TTS text for a pronunciation, e.g. "amplified" for amplfyd. Put the real spelling only on screen, and override that caption token, because Scribe returns its own spelling.
+   - Write the TTS text for a pronunciation, e.g. "sky-light" for a brand spelled "Skylyt". Put the real spelling only on screen, and override that caption token, because Scribe returns its own spelling.
 5. **Record the voiceover.**
    - `tools/vo.py` generates one line per call, passing `previous_text`/`next_text`, then runs Scribe on each line and compares it to the script.
    - Regenerate any line that fails. A trailing extra word ("...exists and") comes from the `next_text` continuation.

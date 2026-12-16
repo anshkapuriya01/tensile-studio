@@ -1,6 +1,6 @@
-//! The Tensile "mono" theme (port of Theme.swift): #0e0e0e ground, #eaeaea ink, surfaces are the ink mixed in at
-//! 4–10 %, borders the ink at 15 %, labels in warm #ffe6cb, colour only for status. Fonts: JetBrains Mono for the
-//! interface and headings, IBM Plex Mono for code.
+//! The Tensile "mono" theme, taken darker after T3 Code: a near-black #050505 ground, panels at #0b0b0b, surfaces the
+//! ink mixed in at 3–12 %, #f2f2f2 ink, labels in electric blue #4c8dff, colour only for status. Fonts: JetBrains
+//! Mono for the interface and headings, IBM Plex Mono for code.
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,36 +16,42 @@ const fn hexa(h: u32, a: f32) -> Color32 {
 }
 
 pub const INK0: Color32 = hex(0xEAEAEA);
-pub const CANVAS: Color32 = hex(0x0E0E0E);
-pub const SHELL: Color32 = hex(0x111111);
-pub const BASE: Color32 = hex(0x141414);
-pub const RAISED: Color32 = hex(0x161616);
+pub const CANVAS: Color32 = hex(0x050505);
+pub const SHELL: Color32 = hex(0x0B0B0B);
+pub const BASE: Color32 = hex(0x0E0E0E);
+pub const RAISED: Color32 = hex(0x131313);
 pub const RAISED2: Color32 = hex(0x1A1A1A);
-pub const LIFT: Color32 = hex(0x1F1F1F);
-pub const HAIRLINE: Color32 = hexa(0xEAEAEA, 0.15);
-pub const HAIRLINE_STRONG: Color32 = hexa(0xEAEAEA, 0.30);
+pub const LIFT: Color32 = hex(0x222222);
+pub const HAIRLINE: Color32 = hexa(0xFFFFFF, 0.08);
+pub const HAIRLINE_STRONG: Color32 = hexa(0xFFFFFF, 0.18);
 
-pub const TEXT: Color32 = hex(0xEAEAEA);
-pub const TEXT2: Color32 = hexa(0xEAEAEA, 0.80);
-pub const TEXT3: Color32 = hexa(0xEAEAEA, 0.68);
-pub const TEXT4: Color32 = hexa(0xEAEAEA, 0.52);
-pub const LABEL: Color32 = hexa(0xFFE6CB, 0.8);
+pub const TEXT: Color32 = hex(0xF2F2F2);
+pub const TEXT2: Color32 = hexa(0xF2F2F2, 0.78);
+pub const TEXT3: Color32 = hexa(0xF2F2F2, 0.64);
+pub const TEXT4: Color32 = hexa(0xF2F2F2, 0.48);
+pub const LABEL: Color32 = hexa(0x4C8DFF, 0.85);
 
 pub const ACCENT: Color32 = hex(0xEAEAEA);
 pub const ACCENT_DEEP: Color32 = hex(0xBDBDBD);
-pub const INK: Color32 = hex(0x0E0E0E);
+pub const INK: Color32 = hex(0x050505);
 pub const AMBER: Color32 = hex(0xFFBD38);
 pub const EMBER: Color32 = hex(0xFB2C36);
 pub const MINT: Color32 = hex(0x4ADE80);
-pub const WARM: Color32 = hex(0xFFE6CB);
+/// The brand highlight: electric blue, used wherever something is active, busy or worth noticing (was a yellowish
+/// cream, #ffe6cb — changed because it read as dated, not eye-catching).
+pub const WARM: Color32 = hex(0x4C8DFF);
 pub const TEAL: Color32 = hex(0xC4DAD4);
 pub const SKY: Color32 = hex(0xC9D6E2);
 pub const SAND: Color32 = hex(0xE6D8C3);
 pub const TANGERINE: Color32 = hex(0xF2CDAA);
 pub const CYAN: Color32 = hex(0xC6DEE4);
 pub const STEEL: Color32 = hex(0xB8BEC6);
+/// A muted gold, standing in for `WARM`'s old cream tone in the agent-colour palette below: now that `WARM` itself
+/// is a vivid blue (too saturated to sit next to the rest of this muted pastel set), this keeps that palette slot
+/// visually distinct from its neighbours (SAND, TANGERINE) instead of just losing a color.
+pub const GOLD: Color32 = hex(0xD9C27A);
 
-const AGENT_COLORS: [Color32; 10] = [INK0, WARM, SKY, TEAL, SAND, STEEL, TANGERINE, CYAN, hex(0xD5DCC4), hex(0xD8CBBE)];
+const AGENT_COLORS: [Color32; 10] = [INK0, GOLD, SKY, TEAL, SAND, STEEL, TANGERINE, CYAN, hex(0xD5DCC4), hex(0xD8CBBE)];
 
 /// Agent identity tint: FNV-1a of the family, like P.agentColor.
 pub fn agent_color(key: &str) -> Color32 {
@@ -66,7 +72,7 @@ pub fn status(s: RunStatus) -> Color32 {
 
 pub fn category(c: &str) -> Color32 {
     match c {
-        "setup" => SAND, "backend" => SKY, "frontend" => WARM, "data" => CYAN, "testing" => TEAL,
+        "setup" => SAND, "backend" => SKY, "frontend" => GOLD, "data" => CYAN, "testing" => TEAL,
         "security" => TANGERINE, "devops" => STEEL, "docs" => TEXT2, _ => TEXT3,
     }
 }

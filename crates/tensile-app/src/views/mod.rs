@@ -17,6 +17,8 @@ pub mod settings;
 pub mod sidebar;
 pub mod thread;
 pub mod update;
+pub mod viewer;
+pub mod usage_chart;
 
 use crate::highlight as hl;
 use crate::state::State;
@@ -40,85 +42,185 @@ pub fn page_header(ui: &mut Ui, eyebrow: &str, title: &str, subtitle: Option<&st
     });
 }
 
-/// Agent picker: a capsule that opens a searchable popup grouped by kind. Returns the picked agent.
+/// Agent picker (T3 Code style): a capsule that opens a two-pane popup. The left rail lists providers (the agent
+/// CLI or local model app: Claude Code, Codex CLI, OpenCode, LM Studio…), the right pane that provider's models.
+/// Typing searches every provider at once. Returns the picked agent.
 pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt: &str) -> Option<AgentDescriptor> {
     let sel = s.agent(selected).cloned();
-    let label = sel.as_ref().map(|a| a.short_name()).unwrap_or_else(|| prompt.to_string());
+    let label = sel.as_ref().map(|a| if a.model == "default" { a.family.clone() } else { a.model.clone() }).unwrap_or_else(|| prompt.to_string());
     let g = w::galley(ui, &label, t::ui_m(11.5), TEXT, 0.0);
-    let glyph_w = if sel.is_some() { 24.0 } else { 0.0 };
-    let size = vec2(g.size().x + glyph_w + 34.0, 26.0);
+    let glyph_w = if sel.is_some() { 22.0 } else { 0.0 };
+    let size = vec2((g.size().x + glyph_w + 32.0).min(280.0), 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let p = ui.painter();
-    p.rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
-    let mut x = rect.left() + 9.0;
+    let p = ui.painter().with_clip_rect(rect);
+    let open = egui::Popup::is_id_open(ui.ctx(), id);
+    p.rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() || open { LIFT } else { RAISED2 });
+    let mut x = rect.left() + 8.0;
     if let Some(a) = &sel {
-        let c = agent_color(&a.family);
-        let gr = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), vec2(18.0, 18.0));
-        p.rect_filled(gr, soft(18.0, 26.0), mix(BASE, c, 0.16));
-        let letters: String = a.family.split(' ').filter(|w| !w.is_empty()).take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
-        p.text(gr.center(), egui::Align2::CENTER_CENTER, letters, t::ui_b(8.0), c);
+        provider_mark(&p, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)), &a.family);
         x += glyph_w;
     }
     let fg = if sel.is_some() { TEXT } else { AMBER };
     p.galley_with_override_text_color(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
-    p.text(egui::pos2(rect.right() - 12.0, rect.center().y), egui::Align2::CENTER_CENTER, "⇕", t::ui(10.0), TEXT3);
+    crate::icons::at(&p, egui::pos2(rect.right() - 13.0, rect.center().y), 12.0, crate::icons::Ic::ChevronDown, TEXT3);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    let resp = resp.on_hover_text(sel.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| prompt.to_string()));
     let mut picked = None;
     let qid = id.with("q");
-    egui::Popup::from_toggle_button_response(&resp).id(id).width(340.0)
+    let rid = id.with("rail");
+    egui::Popup::from_toggle_button_response(&resp).id(id).width(560.0).gap(6.0)
+        .align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START])
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(8))
-            .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(140) }))
+        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(0))
+            .shadow(egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(170) }))
         .show(|ui| {
-            ui.set_width(330.0);
+            ui.set_width(560.0);
+            let providers = providers(s);
             let mut q: String = ui.data(|d| d.get_temp(qid)).unwrap_or_default();
-            let r = w::field(ui, &mut q, "Search agents and models", t::ui(12.5), false, 300.0);
-            if !r.has_focus() && q.is_empty() { r.request_focus(); }
-            ui.data_mut(|d| d.insert_temp(qid, q.clone()));
-            let ql = q.to_lowercase();
-            let matches = |a: &AgentDescriptor| ql.is_empty() || a.name.to_lowercase().contains(&ql) || a.family.to_lowercase().contains(&ql) || a.model.to_lowercase().contains(&ql);
-            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                let mut any = false;
-                for kind in AgentKind::ALL {
-                    let group: Vec<&AgentDescriptor> = s.available_agents().filter(|a| a.kind == kind && matches(a)).collect();
-                    if group.is_empty() { continue; }
-                    any = true;
-                    ui.add_space(6.0);
-                    w::eyebrow(ui, kind.title());
-                    for a in group {
-                        let chosen = Some(a.id.as_str()) == selected;
-                        let r = menu_row_agent(ui, a, chosen);
-                        if r.clicked() { picked = Some(a.clone()); }
-                    }
-                }
-                if !any {
-                    let msg = if s.discovering { "Looking for agents on this Mac…" } else if s.agents.is_empty() { "No agents found. Install one in Library > Tools." } else { "No agent matches." };
-                    ui.add_space(8.0);
-                    w::wrap(ui, msg, t::ui(12.0), TEXT3);
-                }
+            let mut rail: Option<String> = ui.data(|d| d.get_temp(rid));
+            if rail.as_ref().is_none_or(|r| !providers.iter().any(|(f, _)| f == r)) {
+                rail = sel.as_ref().map(|a| a.family.clone()).filter(|f| providers.iter().any(|(p, _)| p == f)).or_else(|| providers.first().map(|(f, _)| f.clone()));
+            }
+            // Search across every provider.
+            egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 8 }).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    crate::icons::glyph(ui, crate::icons::Ic::Search, 14.0, TEXT4);
+                    let r = ui.add(egui::TextEdit::singleline(&mut q).hint_text(RichText::new("Search models").color(TEXT4)).font(t::ui(12.5)).frame(false).desired_width(f32::INFINITY));
+                    if !r.has_focus() && q.is_empty() { r.request_focus(); }
+                });
             });
+            ui.data_mut(|d| d.insert_temp(qid, q.clone()));
+            let full = ui.available_rect_before_wrap();
+            ui.painter().line_segment([egui::pos2(full.left(), full.top()), egui::pos2(full.right(), full.top())], egui::Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+            let ql = q.trim().to_lowercase();
+            let h = 380.0;
+            if providers.is_empty() {
+                egui::Frame::new().inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                    let msg = if s.discovering { "Looking for agents on this Mac…" } else { "No agents found. Install one from Tools in the bottom bar." };
+                    w::wrap(ui, msg, t::ui(12.0), TEXT3);
+                });
+                return;
+            }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // Provider rail.
+                egui::Frame::new().fill(BASE).corner_radius(CornerRadius { nw: 0, ne: 0, sw: 14, se: 0 }).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                    ui.set_width(178.0);
+                    ui.set_height(h);
+                    egui::ScrollArea::vertical().id_salt(id.with("rail-scroll")).max_height(h).auto_shrink([false, false]).show(ui, |ui| {
+                      ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (fam, n) in &providers {
+                            let hits = if ql.is_empty() { *n } else { s.available_agents().filter(|a| &a.family == fam && agent_matches(a, &ql)).count() };
+                            let active = ql.is_empty() && rail.as_deref() == Some(fam.as_str());
+                            let r = rail_row(ui, fam, hits, active, !ql.is_empty() && hits == 0);
+                            if r.clicked() { rail = Some(fam.clone()); q.clear(); ui.data_mut(|d| d.insert_temp(qid, String::new())); }
+                        }
+                      });
+                    });
+                });
+                // Models.
+                egui::Frame::new().inner_margin(egui::Margin { left: 6, right: 6, top: 6, bottom: 6 }).show(ui, |ui| {
+                    ui.set_width(560.0 - 178.0 - 12.0 - 12.0);
+                    ui.set_height(h);
+                    egui::ScrollArea::vertical().id_salt(id.with("models-scroll")).max_height(h).auto_shrink([false, false]).show(ui, |ui| { ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        if ql.is_empty() {
+                            let fam = rail.clone().unwrap_or_default();
+                            ui.add_space(4.0);
+                            w::text(ui, &fam, t::ui_m(10.5), TEXT3);
+                            ui.add_space(4.0);
+                            for a in s.available_agents().filter(|a| a.family == fam) {
+                                if model_row(ui, a, Some(a.id.as_str()) == selected, false).clicked() { picked = Some(a.clone()); }
+                            }
+                        } else {
+                            let mut any = false;
+                            for (fam, _) in &providers {
+                                let group: Vec<&AgentDescriptor> = s.available_agents().filter(|a| &a.family == fam && agent_matches(a, &ql)).collect();
+                                if group.is_empty() { continue; }
+                                if any { ui.add_space(10.0); } else { ui.add_space(4.0); }
+                                any = true;
+                                w::text(ui, fam, t::ui_m(10.5), TEXT3);
+                                ui.add_space(3.0);
+                                for a in group { if model_row(ui, a, Some(a.id.as_str()) == selected, true).clicked() { picked = Some(a.clone()); } }
+                            }
+                            if !any { ui.add_space(10.0); w::text(ui, "No model matches.", t::ui(12.0), TEXT3); }
+                        }
+                    }); });
+                });
+            });
+            ui.data_mut(|d| { if let Some(r) = &rail { d.insert_temp(rid, r.clone()); } });
         });
     if picked.is_some() { egui::Popup::close_id(ui.ctx(), id); }
     picked
 }
 
-fn menu_row_agent(ui: &mut Ui, a: &AgentDescriptor, chosen: bool) -> egui::Response {
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+/// Providers in picker order (agent CLIs, then local apps, then on-device), with how many models each offers.
+fn providers(s: &State) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = vec![];
+    for kind in AgentKind::ALL {
+        for a in s.available_agents().filter(|a| a.kind == kind) {
+            match out.iter_mut().find(|(f, _)| f == &a.family) { Some(e) => e.1 += 1, None => out.push((a.family.clone(), 1)) }
+        }
+    }
+    out
+}
+
+fn agent_matches(a: &AgentDescriptor, ql: &str) -> bool {
+    a.name.to_lowercase().contains(ql) || a.family.to_lowercase().contains(ql) || a.model.to_lowercase().contains(ql)
+}
+
+/// The provider's mark: its real logo (see `logos`), else its initials on a tile tinted with its colour.
+pub fn provider_mark(p: &egui::Painter, r: egui::Rect, family: &str) {
+    if crate::logos::paint(p, r, family) { return; }
+    let c = agent_color(family);
+    p.rect_filled(r, soft(r.height(), 26.0), mix(BASE, c, 0.18));
+    let letters = provider_initials(family);
+    p.text(r.center(), egui::Align2::CENTER_CENTER, letters, t::ui_b((r.height() * 0.45).round()), c);
+}
+
+/// Two letters that tell providers apart: the initials of a two-word name ("Claude Code" CC, "Grok Build" GB,
+/// "LM Studio" LS), else the first two letters ("Codex CLI" Co, "OpenCode" Op). "CLI" never counts.
+pub fn provider_initials(family: &str) -> String {
+    let words: Vec<&str> = family.split([' ', '-', '.']).filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("cli")).collect();
+    match words.as_slice() {
+        [a, b, ..] => [a.chars().next(), b.chars().next()].into_iter().flatten().collect::<String>().to_uppercase(),
+        [a] => { let mut c = a.chars(); let f = c.next().map(|x| x.to_uppercase().to_string()).unwrap_or_default(); f + &c.next().map(|x| x.to_lowercase().to_string()).unwrap_or_default() }
+        [] => "?".into(),
+    }
+}
+
+fn rail_row(ui: &mut Ui, family: &str, count: usize, active: bool, dim: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let p = ui.painter();
-    if resp.hovered() { p.rect_filled(rect, CornerRadius::same(8), RAISED2); }
-    let c = agent_color(&a.family);
-    let gr = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 11.0), vec2(22.0, 22.0));
-    p.rect_filled(gr, soft(22.0, 26.0), mix(BASE, c, 0.16));
-    let letters: String = a.family.split(' ').filter(|w| !w.is_empty()).take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
-    p.text(gr.center(), egui::Align2::CENTER_CENTER, letters, t::ui_b(9.0), c);
-    let title = if a.model == "default" { a.family.clone() } else { a.name.clone() };
-    let sub = if a.model == "default" { format!("default model{}", if a.edits_files_natively() { " · edits files" } else { "" }) } else { a.family.clone() };
-    p.text(egui::pos2(gr.right() + 10.0, rect.top() + 4.0), egui::Align2::LEFT_TOP, title, t::ui_m(12.0), TEXT);
-    p.text(egui::pos2(gr.right() + 10.0, rect.top() + 20.0), egui::Align2::LEFT_TOP, sub, t::mono(8.5), TEXT3);
-    if chosen { p.text(egui::pos2(rect.right() - 12.0, rect.center().y), egui::Align2::CENTER_CENTER, "✓", t::ui_b(11.0), ACCENT); }
+    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if active || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
+    if k > 0.01 { p.rect_filled(egui::Rect::from_min_size(rect.min, vec2(rect.width() * k.min(1.06), rect.height())), CornerRadius::same(8), if active { RAISED2 } else { RAISED }); }
+    let logo = crate::anim::jelly(ui.ctx(), resp.id.with("logo"), resp.hovered(), resp.is_pointer_button_down_on(), true);
+    provider_mark(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), vec2(18.0 * logo.0, 18.0 * logo.1)), family);
+    let fg = if dim { TEXT4 } else if active { TEXT } else { TEXT2 };
+    let name = w::galley(ui, family, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 0.0);
+    let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 30.0, rect.bottom()));
+    p.with_clip_rect(clip).galley(egui::pos2(rect.left() + 34.0, rect.center().y - name.size().y / 2.0), name, fg);
+    p.text(egui::pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, count.to_string(), t::mono(9.0), TEXT4);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
+}
+
+fn model_row(ui: &mut Ui, a: &AgentDescriptor, chosen: bool, show_family: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let p = ui.painter();
+    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if chosen || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
+    if k > 0.01 { p.rect_filled(egui::Rect::from_min_size(rect.min, vec2(rect.width() * k.min(1.04), rect.height())), CornerRadius::same(8), if chosen { RAISED2 } else { RAISED }); }
+    let nudge = crate::anim::spring(ui.ctx(), resp.id.with("nudge"), if resp.hovered() { 4.0 } else { 0.0 }, crate::anim::WOBBLE);
+    let mut x = rect.left() + 10.0 + nudge;
+    if show_family { provider_mark(p, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)), &a.family); x += 24.0; }
+    let title = if a.model == "default" { "Default model".to_string() } else { a.model.clone() };
+    let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 28.0, rect.bottom()));
+    p.with_clip_rect(clip).text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, title, t::mono(11.0), if chosen { TEXT } else { TEXT2 });
+    if chosen { crate::icons::at(p, egui::pos2(rect.right() - 14.0, rect.center().y), 13.0, crate::icons::Ic::Check, TEXT); }
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp.on_hover_text(&a.name)
 }
 
 /// A row in a popup menu: glyph, title, optional check.
@@ -127,9 +229,12 @@ pub fn menu_row(ui: &mut Ui, glyph: &str, title: &str, checked: bool) -> egui::R
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() { p.rect_filled(rect, CornerRadius::same(7), RAISED2); }
-    p.text(egui::pos2(rect.left() + 16.0, rect.center().y), egui::Align2::CENTER_CENTER, glyph, t::ui(11.0), TEXT3);
+    match crate::icons::from_glyph(glyph) {
+        Some(ic) => crate::icons::at(p, egui::pos2(rect.left() + 16.0, rect.center().y), 13.0, ic, TEXT3),
+        None => { p.text(egui::pos2(rect.left() + 16.0, rect.center().y), egui::Align2::CENTER_CENTER, glyph, t::ui(11.0), TEXT3); }
+    }
     p.text(egui::pos2(rect.left() + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, title, t::ui(12.0), TEXT);
-    if checked { p.text(egui::pos2(rect.right() - 12.0, rect.center().y), egui::Align2::CENTER_CENTER, "✓", t::ui_b(10.5), TEXT); }
+    if checked { crate::icons::at(p, egui::pos2(rect.right() - 12.0, rect.center().y), 12.0, crate::icons::Ic::Check, TEXT); }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
@@ -546,4 +651,19 @@ pub fn tail(s: &str, n: usize) -> &str {
     let mut i = s.len() - n;
     while !s.is_char_boundary(i) { i += 1; }
     &s[i..]
+}
+
+#[cfg(test)]
+mod picker_tests {
+    #[test]
+    fn provider_initials_tell_providers_apart() {
+        use super::provider_initials as pi;
+        assert_eq!(pi("Claude Code"), "CC");
+        assert_eq!(pi("Codex CLI"), "Co");
+        assert_eq!(pi("Grok Build"), "GB");
+        assert_eq!(pi("Gemini CLI"), "Ge");
+        assert_eq!(pi("LM Studio"), "LS");
+        assert_eq!(pi("OpenCode"), "Op");
+        assert_eq!(pi("llama.cpp"), "LC");
+    }
 }

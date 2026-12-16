@@ -124,54 +124,25 @@ pub fn permission_indicator(ui: &mut Ui, s: &mut State, id: Id) {
         });
 }
 
+/// The files attached to the next message, as preview cards: click one to see it, ✕ removes it.
 pub fn attachment_chips(ui: &mut Ui, s: &mut State) {
     if s.composer_attachments.is_empty() { return; }
-    let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (i, f) in s.composer_attachments.iter().enumerate() {
-            let name = f.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
-            let size = std::fs::metadata(f).map(|m| m.len() as i64).unwrap_or(0);
-            // A Frame doesn't wrap on its own: break the row first when the chip won't fit.
-            let shown = views::cut(&name, 40);
-            let chip_w = 18.0 + 3.0 * 6.0 + w::galley(ui, kind_glyph(f), t::ui(10.5), TEXT2, 0.0).size().x
-                + w::galley(ui, shown, t::ui(11.5), TEXT, 0.0).size().x + w::galley(ui, &bridge::fmt_bytes(size), t::mono(9.0), TEXT3, 0.0).size().x
-                + w::galley(ui, "✕", t::ui_b(9.0), TEXT3, 0.0).size().x;
-            if ui.available_size_before_wrap().x < chip_w && ui.cursor().left() > ui.max_rect().left() + 1.0 { ui.end_row(); }
-            egui::Frame::new().fill(RAISED2).corner_radius(CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(9, 4)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    w::text(ui, kind_glyph(f), t::ui(10.5), TEXT2);
-                    w::text(ui, views::cut(&name, 40), t::ui(11.5), TEXT).on_hover_text(f.to_string_lossy());
-                    w::text(ui, bridge::fmt_bytes(size), t::mono(9.0), TEXT3);
-                    if w::link(ui, "✕", t::ui_b(9.0), TEXT3).on_hover_text("Remove").clicked() { remove = Some(i); }
-                });
-            });
-        }
-    });
+    let files = s.composer_attachments.clone();
+    let (open, remove) = crate::views::viewer::cards(ui, &files, true, false);
     if let Some(i) = remove { s.composer_attachments.remove(i); }
-}
-
-fn kind_glyph(p: &std::path::Path) -> &'static str {
-    match p.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
-        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "heic") => "▣",
-        Some("mp4" | "mov" | "m4v" | "webm") => "▶",
-        Some("pdf") => "▤",
-        Some("xlsx" | "xls" | "csv" | "numbers") => "▦",
-        Some("pptx" | "ppt" | "key") => "▭",
-        _ => "▢",
-    }
+    if let Some(i) = open { crate::views::viewer::open(s, files, i); }
 }
 
 /// Where the prompt runs: the open project, a new folder, a recent project, or new/open/clone.
 pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id) {
     let new_project = s.workspace.is_none() || s.composer_new_project;
     let name = if new_project { "New project".to_string() } else { s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_default() };
-    let label = format!("{}  {}  ⇕", if new_project { "+" } else { "▢" }, name);
-    let g = w::galley(ui, &label, t::ui_m(11.5), TEXT2, 0.0);
-    let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(20.0, 10.0), Sense::click());
+    let g = w::galley(ui, &name, t::ui_m(11.5), TEXT2, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, 26.0), Sense::click());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT2);
+    crate::icons::at(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), 13.0, if new_project { crate::icons::Ic::Plus } else { crate::icons::Ic::Folder }, TEXT3);
+    ui.painter().galley(egui::pos2(rect.left() + 27.0, rect.center().y - g.size().y / 2.0), g, TEXT2);
+    crate::icons::at(ui.painter(), egui::pos2(rect.right() - 13.0, rect.center().y), 11.0, crate::icons::Ic::ChevronDown, TEXT4);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let hover = if new_project { format!("A new folder in {} named after the prompt", bridge::tilde(&crate::bridge::SettingsIo::projects_any(&s.settings).to_string_lossy())) }
         else { s.workspace.as_ref().map(|w| bridge::tilde(&w.to_string_lossy())).unwrap_or_default() };
@@ -200,7 +171,7 @@ pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id) {
             ui.add_space(2.0);
             if views::menu_row(ui, "⊞", "New project…", false).clicked() { s.show_new_project = true; close = true; }
             if views::menu_row(ui, "▢", "Open folder…", false).clicked() { close = true; s.choose_workspace(); }
-            if views::menu_row(ui, "↓", "Clone from GitHub…", false).clicked() { s.show_clone = true; close = true; }
+            if views::menu_row(ui, "⑂", "Clone from GitHub…", false).clicked() { s.show_clone = true; close = true; }
             if s.workspace.is_some() && views::menu_row(ui, "✕", "Close project", false).clicked() { s.later(|s| s.close_workspace()); close = true; }
             if close { egui::Popup::close_id(ui.ctx(), id); }
         });
@@ -234,7 +205,7 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
         egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 2, bottom: 12 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if w::icon(ui, "⎘", 28.0, false).on_hover_text("Attach photos, videos, PDFs, Word, Excel or PowerPoint files (or drop them here)").clicked() { s.pick_attachments(); }
+                if w::icon(ui, "📎", 28.0, false).on_hover_text("Attach photos, videos, audio, PDFs, Word, Excel or PowerPoint files (or drop them here)").clicked() { s.pick_attachments(); }
                 let mut text = std::mem::take(&mut s.composer);
                 skill_picker(ui, s, Id::new("composer-skills"), &mut text);
                 s.composer = text;

@@ -8,25 +8,25 @@ platforms: [macos, linux, windows]
 metadata:
   tensile:
     tags: [sales, persuasion, cold-email, follow-up, objections, closing, pricing, offer]
-    related_skills: [client-outreach-challenge, humanizer]
+    related_skills: [humanizer]
 ---
 
 # Sales fundamentals
 
-Ansh asked Tensile (2026-10-14) to research how to sell anything, find the common
+Researched 2026-10-14: how to sell anything, find the common
 patterns, and learn them. These rules are distilled from persuasion research,
 large sales-call and cold-email datasets, and the main sales methodologies.
 Bracketed numbers point to `references/sources.md`. Apply them whenever you write
-a pitch, cold message, follow-up, suggested reply, offer or price for Ansh.
+a pitch, cold message, follow-up, suggested reply, offer or price for the user.
 
 ## When to Use
 
 - Writing cold emails/DMs, follow-ups, or suggested replies to interested buyers.
 - Designing or wording an offer, price, guarantee or package.
-- Preparing Ansh for a call, a negotiation, or an objection.
+- Preparing the user for a call, a negotiation, or an objection.
 
-Project rules win over general rules: in the outreach challenge, Ansh's own style
-rules (client-outreach-challenge skill) override anything here.
+Project rules win over general rules: in an outreach project, the user's own style
+rules override anything here.
 
 ## The 12 rules
 

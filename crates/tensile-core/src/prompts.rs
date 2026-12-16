@@ -307,7 +307,7 @@ interaction (spotlight, tilt, magnet, link hovers), never on scroll. Install the
 manager, pause offscreen WebGL, clean up on unmount and give prefers-reduced-motion a static version.\n\
 For any frontend work, load the animated-components skill (its templates/ and references/catalog.md, adapted from React \
 Bits, are the starting point; run its scripts/check-animation-deps.mjs before reporting done), the anti-slop-web-design \
-skill (its references/ansh-rules.md holds the user's full rules) and the motion and taste skills they point to.";
+skill (its references/house-rules.md holds the full house rules) and the motion and taste skills they point to.";
 
 /// Security defaults. Verbatim from TaskPrompt.swift.
 pub const SECURITY_DEFAULTS: &str = "# Security defaults (any backend, API, auth, data, upload or LLM feature)\n\

@@ -896,6 +896,34 @@ mod tests {
         assert!(suggestions("Build it", &a).is_empty());
     }
 
+    /// A skill folder zipped up (what the Mac app's drag-and-drop / "Add skill…" picker ultimately hands to
+    /// `install_from` after unzipping) installs exactly like a plain folder would.
+    #[test]
+    fn install_from_a_zip_extracted_folder() {
+        let _g = crate::paths::testenv::LOCK.lock();
+        crate::paths::testenv::home();
+        let src = crate::paths::testenv::tmp("zip-src");
+        let skill_dir = src.join("my-cool-skill");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-cool-skill\ndescription: zip test\n---\nBody.").unwrap();
+        let zip = crate::paths::testenv::tmp("zip-out").join("my-cool-skill.zip");
+        std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        let ok = std::process::Command::new("/usr/bin/zip").arg("-qr").arg(&zip).arg("my-cool-skill")
+            .current_dir(&src).status().unwrap().success();
+        assert!(ok, "zip must succeed");
+        let extracted = crate::paths::testenv::tmp("zip-extracted");
+        std::fs::create_dir_all(&extracted).unwrap();
+        let unzipped = std::process::Command::new("/usr/bin/unzip").arg("-qq").arg(&zip).arg("-d").arg(&extracted)
+            .status().unwrap().success();
+        assert!(unzipped, "unzip must succeed");
+        assert!(extracted.join("my-cool-skill/SKILL.md").is_file(), "unzip preserved the folder structure");
+        let names = install_from(&extracted, Some("my-cool-skill")).unwrap();
+        assert_eq!(names, vec!["my-cool-skill".to_string()]);
+        let installed = find("my-cool-skill", None).expect("installed and discoverable");
+        assert_eq!(installed.description, "zip test");
+        std::fs::remove_dir_all(&installed.path).ok();
+    }
+
     #[test]
     fn skill_manage_round_trip_and_symlinks() {
         let _g = crate::paths::testenv::LOCK.lock();

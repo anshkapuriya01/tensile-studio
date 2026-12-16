@@ -1,6 +1,6 @@
 # Generated PNG props (only when the user allows AI images)
 
-Script: `~/launch-video-2/tools/gen_images.py` (OPENAI_API_KEY in ~/.tensile/.env, parallel, skips existing files).
+Script: `tools/gen_images.py` in the video project (OPENAI_API_KEY in ~/.tensile/.env, parallel, skips existing files).
 
 - **Check the available models first.** `GET /v1/models` and filter for `image`.
   - `gpt-image-1` may not exist on the key.

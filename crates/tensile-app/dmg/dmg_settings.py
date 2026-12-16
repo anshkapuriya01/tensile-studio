@@ -1,4 +1,4 @@
-# dmgbuild settings for the Tensile Studio disk image. package.sh passes -D app=<path to .app> -D bg=<background.png>
+# dmgbuild settings for the Tensile Studio disk image. package.sh passes -D app=<path to .app>
 # -D icon=<volume .icns>. Finder layout is written straight into the image's .DS_Store, so no Finder scripting runs.
 import os
 
@@ -13,6 +13,7 @@ symlinks = {"Applications": "/Applications"}
 icon = defines.get("icon")  # noqa: F821
 badge_icon = None
 
+# Finder draws icon names in black and will not recolor them. The art is white so that black is readable.
 background = defines["bg"]  # noqa: F821
 show_status_bar = False
 show_tab_view = False

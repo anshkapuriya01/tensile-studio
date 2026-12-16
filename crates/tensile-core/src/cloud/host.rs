@@ -42,7 +42,7 @@ pub enum Status {
     Stopped,
 }
 
-pub struct Options { pub token: String, pub name: String, pub version: String, pub allow_terminal: Arc<AtomicBool> }
+pub struct Options { pub token: String, pub name: String, pub version: String, pub allow_terminal: Arc<AtomicBool>, pub wake: Option<Arc<dyn Fn() + Send + Sync>> }
 
 pub struct Host {
     pub status: Arc<Mutex<Status>>,
@@ -252,6 +252,10 @@ async fn session(ctx: &Ctx, ev_rx: &mut mpsc::UnboundedReceiver<Value>, stop: &m
 async fn ask_app(ctx: &Ctx, from: &str, method: &str, params: Value) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
     ctx.app.send(AppCall { from: from.into(), method: method.into(), params, reply: tx }).map_err(|_| "Tensile Studio is closing.".to_string())?;
+    // egui only renders a frame (and so only drains this channel) when something asks it to. A minimized or fully
+    // occluded window stops ticking on its own, so a phone request would sit unanswered until the user touched the
+    // Mac. Nudging the UI thread here is what lets the app answer while minimized.
+    if let Some(wake) = &ctx.opts.wake { wake(); }
     match tokio::time::timeout(Duration::from_secs(30), rx).await {
         Ok(Ok(r)) => r,
         Ok(Err(_)) => Err("Tensile Studio didn't answer.".into()),
@@ -279,7 +283,11 @@ async fn handle(ctx: &Ctx, from: &str, method: &str, params: Value) -> Result<Va
             Ok(json!({"name": ctx.opts.name, "version": ctx.opts.version, "terminal": ctx.opts.allow_terminal.load(Ordering::Relaxed), "workspace": ws}))
         }
         "thread.send" if str_param(&params, "message").is_some_and(|m| m.len() > MAX_MESSAGE) => Err("That message is too long.".into()),
-        "projects.list" | "agents.list" | "thread.send" | "run.stop" => ask_app(ctx, from, method, params).await,
+        "projects.list" | "projects.add" | "agents.list" | "thread.send" | "run.stop" => ask_app(ctx, from, method, params).await,
+        "folders.list" => {
+            let path = str_param(&params, "path").unwrap_or("").to_string();
+            tokio::task::spawn_blocking(move || serve::list_folders(&crate::paths::home(), &path)).await.map_err(|e| e.to_string())?
+        }
         "threads.list" | "thread.get" => {
             let project = known_project(ctx, from, &params).await?;
             // The open project's chats come from the app (they include live runs); others are read from disk.
@@ -337,7 +345,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn opts(terminal: bool) -> Options {
-        Options { token: "tch_abcdefghijklmnop".into(), name: "Mac".into(), version: "1".into(), allow_terminal: Arc::new(AtomicBool::new(terminal)) }
+        Options { token: "tch_abcdefghijklmnop".into(), name: "Mac".into(), version: "1".into(), allow_terminal: Arc::new(AtomicBool::new(terminal)), wake: None }
     }
 
     #[test]
@@ -441,7 +449,7 @@ mod tests {
         crate::cloud::tests::use_server(&format!("http://{}", l.local_addr().unwrap()));
         let (app_tx, mut app_rx) = mpsc::unbounded_channel::<AppCall>();
         tokio::spawn(async move {
-            while let Some(c) = app_rx.recv().await { let _ = c.reply.send(Ok(if c.method == "projects.list" { json!([]) } else { Value::Null })); }
+            while let Some(c) = app_rx.recv().await { let _ = c.reply.send(Ok(match c.method.as_str() { "projects.list" => json!([]), "projects.add" => json!({"added": true}), _ => Value::Null })); }
         });
         let host = spawn(&tokio::runtime::Handle::current(), opts(false), app_tx, |_| {});
         let (sock, _) = l.accept().await.unwrap();
@@ -460,7 +468,10 @@ mod tests {
                      r#"{"from":"c2","id":"r2","method":"files.read","params":{"project":"/etc","path":"passwd"}}"#,
                      r#"{"from":"c3","id":"r3","method":"terminal.open","params":{"cols":80,"rows":24}}"#,
                      r#"{"from":"c4","id":"r4","method":"files.list","params":{"project":"~"}}"#,
-                     r#"{"from":"c5","id":"r5","method":"workspace.current","params":{}}"#] {
+                     r#"{"from":"c5","id":"r5","method":"workspace.current","params":{}}"#,
+                     r#"{"from":"c6","id":"r6","method":"folders.list","params":{"path":"/etc"}}"#,
+                     r#"{"from":"c7","id":"r7","method":"folders.list","params":{}}"#,
+                     r#"{"from":"c8","id":"r8","method":"projects.add","params":{"path":"/tmp"}}"#] {
             ws.send(Message::Text(good.into())).await.unwrap();
         }
         let mut replies = vec![];
@@ -471,13 +482,16 @@ mod tests {
         }).await;
         replies.sort_by_key(|r| r["id"].as_str().unwrap_or("").to_string());
         let ids: Vec<(&str, &str)> = replies.iter().map(|r| (r["to"].as_str().unwrap_or(""), r["id"].as_str().unwrap_or(""))).collect();
-        assert_eq!(ids, vec![("c1", "r1"), ("c2", "r2"), ("c3", "r3"), ("c4", "r4"), ("c5", "r5")], "{replies:?}");
+        assert_eq!(ids, vec![("c1", "r1"), ("c2", "r2"), ("c3", "r3"), ("c4", "r4"), ("c5", "r5"), ("c6", "r6"), ("c7", "r7"), ("c8", "r8")], "{replies:?}");
         assert_eq!(replies[0]["result"]["name"], "Mac");
         assert_eq!(replies[0]["result"]["terminal"], false);
         assert!(replies[1]["error"]["message"].as_str().unwrap().contains("isn't one of"), "{}", replies[1]);
         assert!(replies[2]["error"]["message"].as_str().unwrap().contains("terminal is turned off"));
         assert!(replies[3]["error"].is_object());
         assert!(replies[4]["error"]["message"].as_str().unwrap().contains("Unknown method"), "app-only calls aren't reachable");
+        assert!(replies[5]["error"]["message"].as_str().unwrap().contains("home folder"), "folders outside home are refused: {}", replies[5]);
+        assert!(replies[6]["result"]["folders"].is_array(), "the home folder lists: {}", replies[6]);
+        assert_eq!(replies[7]["result"]["added"], true, "projects.add is answered by the app");
         assert_eq!(host.terms.count(), 0);
         // Stop: the Mac closes the socket straight away.
         let t = std::time::Instant::now();

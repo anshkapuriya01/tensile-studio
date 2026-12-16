@@ -8,7 +8,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Mod
 
 #[derive(Clone)]
 enum Act {
-    NewChat, NewProject, OpenFolder, Clone, RunApp, ToggleExplorer, Go(Section), Library(LibraryTab), Rescan, Guide, FirstRun,
+    NewChat, NewProject, OpenFolder, Clone, RunApp, ToggleExplorer, ToggleTerminal, Go(Section), Library(LibraryTab), Rescan, Guide, FirstRun,
     Pull, Push, NewPr, Publish, CloseProject, Thread(String), Skill(String), Agent(String), Workspace(String), File(String),
 }
 
@@ -48,7 +48,8 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
         item("New chat", "⌘T", "✏", "Action", Act::NewChat),
         item("New project…", "⌘N", "+", "Action", Act::NewProject),
         item("Open folder…", "⌘O", "▢", "Action", Act::OpenFolder),
-        item("Clone from GitHub…", "⇧⌘O", "↓", "Action", Act::Clone),
+        item("Clone from GitHub…", "⇧⌘O", "⑂", "Action", Act::Clone),
+        item(if s.show_terminal { "Hide terminal" } else { "Open terminal" }, "⌘J", ">_", "Action", Act::ToggleTerminal),
     ];
     if s.workspace.is_some() {
         out.push(item("Run app on localhost", s.dev_state().and_then(|d| d.url.clone()).unwrap_or_default(), "▶", "Action", Act::RunApp));
@@ -111,6 +112,7 @@ fn run(s: &mut State, act: Act) {
         Act::Clone => s.show_clone = true,
         Act::RunApp => { s.section = Section::Home; s.start_dev_server(); }
         Act::ToggleExplorer => s.show_explorer = !s.show_explorer,
+        Act::ToggleTerminal => { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
         Act::Go(sec) => { s.section = sec; if sec == Section::Home { s.selected_thread = None; } }
         Act::Library(tab) => { s.section = Section::Library; s.library_tab = tab; }
         Act::Rescan => s.refresh_agents(),
@@ -201,7 +203,10 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                         let p = ui.painter();
                         if sel { p.rect_filled(rect, soft(36.0, 10.0), RAISED2); }
-                        p.text(pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, it.glyph, t::ui(12.0), if sel { ACCENT } else { TEXT3 });
+                        match crate::icons::from_glyph(it.glyph) {
+                            Some(ic) => crate::icons::at(p, pos2(rect.left() + 20.0, rect.center().y), 14.0, ic, if sel { ACCENT } else { TEXT3 }),
+                            None => { p.text(pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, it.glyph, t::ui(12.0), if sel { ACCENT } else { TEXT3 }); }
+                        }
                         // Right to left: detail (head-truncated to fit), group tag, then the title in what is left.
                         let mut detail = it.detail.clone();
                         let max_detail = rect.width() * 0.38;

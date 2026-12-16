@@ -1,6 +1,6 @@
-# 04 — Design thinking and the design process (practical notes for Ansh)
+# 04 — Design thinking and the design process (practical notes)
 
-Studied October 2026 for Ansh Kapuriya's free-first redesign service (local salons, garages, clinics, landscapers, cleaners). Sources are primary only: the method creators' own kits (Stanford d.school, IDEO/IDEO.org, Design Council, Moesta/Christensen), free university and institute courses (MIT OCW, openHPI, Google's course pages) and GOV.UK guidance. No listicles or agency blogs. Bracketed numbers point to the sources list. Anything marked "(my example)" or written as advice for Ansh is my own synthesis.
+Studied October 2026 for a free-first redesign service (local salons, garages, clinics, landscapers, cleaners). Sources are primary only: the method creators' own kits (Stanford d.school, IDEO/IDEO.org, Design Council, Moesta/Christensen), free university and institute courses (MIT OCW, openHPI, Google's course pages) and GOV.UK guidance. No listicles or agency blogs. Bracketed numbers point to the sources list. Anything marked "(my example)" or written as advice is my own synthesis.
 
 **The short version**
 
@@ -35,7 +35,7 @@ Studied October 2026 for Ansh Kapuriya's free-first redesign service (local salo
 | "Personas are made-up customers." | Lene Nielsen: three of the four main persona schools say personas must be built on data, and a known criticism is that personas can stop designers meeting real users.[42] |
 | "Know the customer = know their demographics." | Christensen: being 18 to 35 with a degree "may be correlated with the decision, but it doesn't cause it". What causes a purchase is a job the person needs done.[16] |
 
-**For Ansh:** on a $40 redesign, design thinking means a few hours learning what customers struggle with, framing one clear problem, sketching several options, checking them cheaply with real people, then building.
+**In practice:** on a $40 redesign, design thinking means a few hours learning what customers struggle with, framing one clear problem, sketching several options, checking them cheaply with real people, then building.
 
 ---
 
@@ -93,7 +93,7 @@ The Council's methods bank groups its methods under three verbs: **Explore** (ch
 - *Moderated usability test*: 30–60 minute sessions, at most six a day, 15 minutes apart.[21] *Pop-up research*: about 10 minutes, where users already are.[22] *5-second test*: about 10 minutes per person.[29]
 - *How many people*: 5 users find about 85% of the problems; three rounds of 5 beat one round of 15.[23]
 
-### 2.3 Ansh-scale time budget (my estimate)
+### 2.3 Solo-freelancer time budget (my estimate)
 
 Source timings are for teams on multi-week projects. For one person and one local site: Discover 2–3 h → Define 1 h → Ideate 1 h → low-fi prototype and test 2 h → build preview (most of the time) → test 1 h → revision rounds (section 7).
 
@@ -119,7 +119,7 @@ POV: a frenzied mother of three, flight delayed, must keep her kids from irritat
 - Moesta and Spiek's four forces: the **push** of the current situation and the **pull** of the new option drive a switch, while **anxiety** about the new option and **habit** of the present hold people back.[20] Moesta says most struggles "aren't functional struggles, they are emotional struggles or social struggles".[20]
 - Use the customer's words: "The customer's language becomes your positioning, your copy, and your product vocabulary."[19]
 
-### 3.4 Worked examples for Ansh's niches (my examples, built with the formulas above)
+### 3.4 Worked examples for local-business niches (my examples, built with the formulas above)
 
 | Niche | POV (user + need + insight) | Good HMWs |
 |---|---|---|
@@ -129,7 +129,7 @@ POV: a frenzied mother of three, flight delayed, must keep her kids from irritat
 | Landscaper | A homeowner comparing quotes needs to picture her own garden finished, because she can't judge skill from a list of services. | HMW show before/after jobs from her own kind of garden? HMW make the quote request feel like a free design chat? |
 | Cleaner | A busy couple letting a stranger into their home needs to trust the cleaner before the first visit, because their keys and their privacy are at stake. | HMW build trust before the first call? HMW show who exactly will come? |
 
-**Bad framing to avoid:** "HMW make the website modern?" It names no user, assumes a solution and gives no direction. It's also the kind of claim Ansh's own outreach rules forbid ("looks old/dated"). Frame by what visitors can't do, not by how the site looks.
+**Bad framing to avoid:** "HMW make the website modern?" It names no user, assumes a solution and gives no direction. It's also the kind of claim good outreach rules forbid ("looks old/dated"). Frame by what visitors can't do, not by how the site looks.
 
 ---
 
@@ -187,7 +187,7 @@ Follow-ups: "Why?", "Can you give me an example?", "What happened then?", and si
 - Show **more than one** version. In a study of house thermostat designs, people gave fewer positive comments when they saw three designs together than when they saw each one alone, so you get the criticism you need early on.[28]
 - Know what paper can't test: whether buttons are too small, response time, and whether a subtle change gets noticed. Test those in the real build, on a phone.[28]
 
-### 6.2 Cheap prototype types for Ansh
+### 6.2 Cheap prototype types
 
 | Type | Use it to learn | Source idea |
 |---|---|---|
@@ -213,7 +213,7 @@ Follow-ups: "Why?", "Can you give me an example?", "What happened then?", and si
 
 ---
 
-## 7. Ansh's free-first redesign: step by step
+## 7. A free-first redesign: step by step
 
 This maps the Double Diamond onto his offer: he redesigns first, the client pays $40 only if they like it, the price includes 3 rounds of changes, and the new site goes live only after payment. Under his standing rules, no redesign or preview is built without his explicit go-ahead, and every fault mentioned must be one he actually saw.
 
@@ -244,7 +244,7 @@ DISCOVER ──► DEFINE ──► DEVELOP ──► DELIVER ──► (learn) 
 - **Deliverable:** the chosen direction, with notes on what testers did.
 - **Approval point C (optional, owner):** send both directions as images: "Which feels more like your business?" Showing two gets more honest reactions than showing one.[28]
 
-### Step 4: Deliver, build the preview (bulk of the time; only with Ansh's go-ahead)
+### Step 4: Deliver, build the preview (bulk of the time; only with the user's go-ahead)
 - Build the real preview on a staging link, using the owner's real content and customers' own words for headings and FAQs.[19]
 - Test again with **3 new people** on their phones using the 15-minute script, then fix.[23][44]
 - **Deliverable:** preview link + a short "what changed and why" note, where each change is linked to a customer quote or test finding. Show, don't tell.[3]
@@ -260,7 +260,7 @@ DISCOVER ──► DEFINE ──► DEVELOP ──► DELIVER ──► (learn) 
 
 ## 8. Best free courses and kits found
 
-Ranked for usefulness to Ansh; lengths as stated by the provider. All are listed on, or linked from, the providers' own pages (e.g. openHPI's Design Thinking channel).[25]
+Ranked for usefulness; lengths as stated by the provider. All are listed on, or linked from, the providers' own pages (e.g. openHPI's Design Thinking channel).[25]
 
 1. **Inspirations for Design: A Course on Human-Centered Research** — openHPI / HPI D-School (Potsdam), free, self-paced since 2017, 5 weeks of roughly 0.5–3.5 h each (about 6.5–9.5 h in total). Teaches spotting workarounds, observation, interviewing and interpreting interviews. Now self-study only (no graded assignments).[31]
 2. **Human-Centered Design: From Synthesis to Creative Ideas** — openHPI / HPI D-School, free, self-paced since 2018, 4 weeks (about 7.5–11 h). Teaches extracting needs, framing problems from the user's view, How Might We, running a brainstorm and selecting ideas.[32]
@@ -269,7 +269,7 @@ Ranked for usefulness to Ansh; lengths as stated by the provider. All are listed
 5. **Steve Krug's free usability test kit** — test script, "things a therapist would say", checklists and a demo test video; about 1 hour.[43][44][45]
 6. **GOV.UK Service Manual: User research** — UK Government Digital Service, free short guides (10–15 minutes each) on user needs, usability testing and pop-up research.[46][21][22] Also read its guide to analysing a session.[47]
 7. **IDEO.org Design Kit methods** — free web method cards with time, difficulty and steps.[12][5][9] The guided version is **Acumen Academy's Human-Centered Design for Social Builders**: free, 7 weeks, delivered through WhatsApp, with 5 activities and 10 worksheets. Acumen says 335,000+ learners have taken it (including its original version) since 2013.[37]
-8. **Google UX Design Professional Certificate** — Google / Coursera. 7 courses, "6 months at 10 hours a week", over 200 hours, with Figma.[24] Most useful for Ansh: **Course 1, Foundations of UX Design** (4 modules, about 12 h, including design sprint phases)[35] and **Course 2, Start the UX Design Process: Empathize, Define, and Ideate** (4 modules, about 20 h: empathy maps, personas, journey maps, problem statements, competitive audits, How Might We).[36] Coursera shows "Enroll for free", but the certificate is paid and audit access changes, so check first.
+8. **Google UX Design Professional Certificate** — Google / Coursera. 7 courses, "6 months at 10 hours a week", over 200 hours, with Figma.[24] Most useful: **Course 1, Foundations of UX Design** (4 modules, about 12 h, including design sprint phases)[35] and **Course 2, Start the UX Design Process: Empathize, Define, and Ideate** (4 modules, about 20 h: empathy maps, personas, journey maps, problem statements, competitive audits, How Might We).[36] Coursera shows "Enroll for free", but the certificate is paid and audit access changes, so check first.
 9. **MIT OCW 6.831 User Interface Design and Implementation** — Prof. Robert Miller, Spring 2011, free lecture notes for 25 of 26 sessions.[26] Read lectures 1–8 (usability basics through user-centred design and generating designs), 13 (user testing), 17 (prototyping), 18 (graphic design), 20 (colour and typography), 21 (accessibility) and 23 (heuristic evaluation).[26]
 10. **Jobs to be Done, from the method creators** — Moesta and Spiek's switch interview guide and JTBD Radio transcripts[19][20], plus HBS Working Knowledge's milkshake article.[16] (The HBR article is paywalled.[18])
 11. **Google Design Sprint Kit** — free method library (Crazy 8's and other sprint methods).[30]
@@ -278,7 +278,7 @@ Ranked for usefulness to Ansh; lengths as stated by the provider. All are listed
 
 **Skip unless curious:** openHPI's *Beyond Brockhaus Thinking* and *Mastering Design Thinking in Organizations*. They are about design thinking at organisation level, and the first one says outright that it is "not a practical introduction to Design Thinking".[34]
 
-**Suggested order for Ansh:** Bootleg 2018 → Krug kit → openHPI trilogy (do the exercises on a real local business) → GOV.UK user-research pages → JTBD switch interview → Google Course 2 → MIT lectures on prototyping and testing.
+**Suggested order:** Bootleg 2018 → Krug kit → openHPI trilogy (do the exercises on a real local business) → GOV.UK user-research pages → JTBD switch interview → Google Course 2 → MIT lectures on prototyping and testing.
 
 ---
 

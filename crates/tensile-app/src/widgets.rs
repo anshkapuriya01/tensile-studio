@@ -57,10 +57,15 @@ fn button_core(ui: &mut Ui, label: &str, font: FontId, tracking: f32, pad: egui:
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     if ui.is_rect_visible(rect) {
         let (bg, fg) = paint(&resp);
-        let scale = if resp.is_pointer_button_down_on() && enabled { 0.97 } else { 1.0 };
-        let r = Rect::from_center_size(rect.center(), rect.size() * scale);
+        // Jelly: hover lifts the button, pressing squashes it flat and wide, letting go wobbles it back.
+        let ctx = ui.ctx().clone();
+        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, resp.hovered(), resp.is_pointer_button_down_on(), enabled);
+        if resp.clicked() { crate::anim::squish(&ctx, resp.id, -4.0); }
+        let r = Rect::from_center_size(rect.center(), vec2(rect.width() * sx, rect.height() * sy));
         if bg != Color32::TRANSPARENT { ui.painter().rect_filled(r, soft(r.height(), 26.0), bg); }
-        ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, fg);
+        // The label rides the squash a little (it can't scale), so it reads as part of the same body.
+        let lift = (sy - 1.0) * 2.0;
+        ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0 + vec2(0.0, -lift), g, fg);
     }
     if enabled && resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
@@ -69,32 +74,39 @@ fn button_core(ui: &mut Ui, label: &str, font: FontId, tracking: f32, pad: egui:
 /// Inverted primary button: ink fill, dark text, uppercase.
 pub fn primary(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     button_core(ui, &label.to_uppercase(), t::ui_m(12.0), 1.2, vec2(16.0, 8.0), enabled, |r| {
-        let bg = if !enabled { mix(BASE, ACCENT, 0.35) } else if r.is_pointer_button_down_on() { ACCENT_DEEP } else { ACCENT };
-        (bg, INK)
+        // Disabled: a dim chip with readable text (not grey on grey).
+        if !enabled { return (LIFT, TEXT3); }
+        (if r.is_pointer_button_down_on() { ACCENT_DEEP } else { ACCENT }, INK)
     })
 }
 
 /// Quiet button: raised fill, tinted uppercase text.
 pub fn quiet(ui: &mut Ui, label: &str, tint: Color32, enabled: bool) -> Response {
     button_core(ui, &label.to_uppercase(), t::ui(12.0), 1.0, vec2(13.0, 7.0), enabled, |r| {
-        (if r.hovered() && enabled { LIFT } else { RAISED2 }, if enabled { tint } else { alpha(tint, 0.4) })
+        (if r.hovered() && enabled { mix(LIFT, TEXT, 0.07) } else { LIFT }, if enabled { tint } else { alpha(tint, 0.45) })
     })
 }
 pub fn quiet_small(ui: &mut Ui, label: &str, tint: Color32, enabled: bool) -> Response {
     button_core(ui, &label.to_uppercase(), t::ui(10.5), 0.8, vec2(10.0, 5.0), enabled, |r| {
-        (if r.hovered() && enabled { LIFT } else { RAISED2 }, if enabled { tint } else { alpha(tint, 0.4) })
+        (if r.hovered() && enabled { mix(LIFT, TEXT, 0.07) } else { LIFT }, if enabled { tint } else { alpha(tint, 0.45) })
     })
 }
 
-/// Square icon button (glyph), filled when active.
+/// Square icon button, filled when active. Known glyphs draw their line icon (see `icons`); others draw the text.
 pub fn icon(ui: &mut Ui, glyph: &str, size: f32, active: bool) -> Response {
+    if let Some(ic) = crate::icons::from_glyph(glyph) { return crate::icons::button(ui, ic, size, active); }
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
         let hover = resp.hovered();
-        let bg = if active { ACCENT } else if hover { RAISED2 } else { Color32::TRANSPARENT };
-        let fg = if active { INK } else if hover { TEXT } else { TEXT2 };
-        if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, soft(size, 26.0), bg); }
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, t::ui(size * 0.45), fg);
+        let ctx = ui.ctx().clone();
+        let fill = crate::anim::spring(&ctx, resp.id.with("fill"), if hover || active { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
+        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, hover, resp.is_pointer_button_down_on(), true);
+        let fg = if active || hover { TEXT } else { TEXT2 };
+        if fill > 0.01 {
+            let r = Rect::from_center_size(rect.center(), vec2(size * sx, size * sy) * (0.55 + 0.45 * fill.clamp(0.0, 1.15)));
+            ui.painter().rect_filled(r, soft(r.height(), 26.0), if active { LIFT } else { RAISED2 });
+        }
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, t::ui(size * 0.45 * sy.min(1.1)), fg);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
@@ -105,7 +117,9 @@ pub fn link(ui: &mut Ui, s: &str, font: FontId, color: Color32) -> Response {
     let g = galley(ui, s, font, color, 0.0);
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
     let c = if resp.hovered() { TEXT } else { color };
-    ui.painter().galley_with_override_text_color(rect.min, g, c);
+    // A small hop when the pointer arrives.
+    let hop = crate::anim::spring(ui.ctx(), resp.id.with("hop"), if resp.hovered() { -1.5 } else { 0.0 }, crate::anim::WOBBLE);
+    ui.painter().galley_with_override_text_color(rect.min + vec2(0.0, hop), g, c);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
@@ -134,11 +148,12 @@ pub fn well<R>(ui: &mut Ui, fill: Color32, pad: egui::Margin, add: impl FnOnce(&
     egui::Frame::new().fill(fill).inner_margin(pad).corner_radius(CornerRadius::same(10)).show(ui, add).inner
 }
 
-/// Agent initials on a tinted square.
+/// The agent's provider logo (initials on a tinted square when there is none).
 pub fn agent_glyph(ui: &mut Ui, family: &str, size: f32) -> Response {
     let c = agent_color(family);
     let letters: String = family.split(' ').filter(|w| !w.is_empty()).take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    if crate::logos::paint(ui.painter(), rect, family) { return resp; }
     ui.painter().rect_filled(rect, soft(size, 26.0), mix(BASE, c, 0.16));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, letters, display(size * 0.4 / 0.78), c);
     resp
@@ -288,21 +303,45 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
             ui.spacing_mut().item_spacing.x = 2.0;
             let mut order: Vec<usize> = (0..options.len()).collect();
             if rtl { order.reverse(); }
-            for i in order {
-                let o = &options[i];
+            // Lay every option out first, then draw the selection pill where its spring is (it slides between
+            // options, overshoots and stretches while it moves), then the labels on top.
+            let bold = t::ui_b(11.5);
+            let mut cells: Vec<(usize, Rect, Response)> = vec![];
+            for &i in &order {
+                let g = galley(ui, &options[i].to_uppercase(), bold.clone(), TEXT, 0.8);
+                let bw = badges.get(i).cloned().flatten().map(|b| galley(ui, &b, t::mono(8.5), TEXT3, 0.0).size().x + 5.0).unwrap_or(0.0);
+                let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + bw + 20.0, g.size().y + 10.0), Sense::click());
+                cells.push((i, rect, resp));
+            }
+            // Keyed by the first option's widget id: unique per control even when two share options or a parent.
+            let id = cells.first().map(|c| c.2.id).unwrap_or_else(|| ui.id()).with("segment-pill");
+            let cur = cells.iter().find(|c| c.0 == *selected).map(|c| c.1);
+            if let Some(cur) = cur {
+                let ctx = ui.ctx().clone();
+                // Relative to the control, so scrolling the page doesn't make the pill chase it.
+                let base = cells.iter().map(|c| c.1.left()).fold(f32::INFINITY, f32::min);
+                let x = base + crate::anim::spring(&ctx, id.with("x"), cur.left() - base, crate::anim::BOUNCY);
+                let w = crate::anim::spring(&ctx, id.with("w"), cur.width(), crate::anim::BOUNCY);
+                let stretch = (crate::anim::velocity(&ctx, id.with("x")).abs() / 900.0).min(0.35);
+                let r = Rect::from_min_size(pos2(x - w * stretch * 0.5, cur.top() + cur.height() * stretch * 0.25), vec2(w * (1.0 + stretch), cur.height() * (1.0 - stretch * 0.5)));
+                ui.painter().rect_filled(r, soft(r.height(), 26.0), ACCENT);
+            }
+            for (i, rect, resp) in cells {
                 let active = i == *selected;
-                let fg = if active { INK } else { TEXT3 };
+                let o = &options[i];
+                if !active && resp.hovered() { ui.painter().rect_filled(rect.shrink(1.0), soft(rect.height(), 26.0), RAISED2); }
+                let fg = if active { INK } else if resp.hovered() { TEXT } else { TEXT3 };
                 let g = galley(ui, &o.to_uppercase(), if active { t::ui_b(11.5) } else { t::ui_m(11.5) }, fg, 0.8);
-                let bg_badge = badges.get(i).cloned().flatten().map(|b| galley(ui, &b, t::mono(8.5), if active { mix(ACCENT, INK, 0.6) } else { TEXT3 }, 0.0));
-                let w = g.size().x + bg_badge.as_ref().map(|b| b.size().x + 5.0).unwrap_or(0.0) + 20.0;
-                let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y + 10.0), Sense::click());
-                if active { ui.painter().rect_filled(rect, soft(rect.height(), 26.0), ACCENT); }
-                else if resp.hovered() { ui.painter().rect_filled(rect, soft(rect.height(), 26.0), RAISED2); }
+                let hop = crate::anim::spring(ui.ctx(), resp.id.with("hop"), if resp.hovered() && !active { -1.5 } else { 0.0 }, crate::anim::WOBBLE);
                 let x = rect.left() + 10.0;
-                let gy = rect.center().y - g.size().y / 2.0;
+                let gy = rect.center().y - g.size().y / 2.0 + hop;
                 let gw = g.size().x;
                 ui.painter().galley(pos2(x, gy), g, fg);
-                if let Some(b) = bg_badge { let by = rect.center().y - b.size().y / 2.0; ui.painter().galley(pos2(x + gw + 5.0, by), b, TEXT3); }
+                if let Some(b) = badges.get(i).cloned().flatten() {
+                    let bg = galley(ui, &b, t::mono(8.5), if active { mix(ACCENT, INK, 0.6) } else { TEXT3 }, 0.0);
+                    let by = rect.center().y - bg.size().y / 2.0;
+                    ui.painter().galley(pos2(x + gw + 5.0, by), bg, TEXT3);
+                }
                 if resp.clicked() && !active { *selected = i; changed = true; }
                 if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
             }
@@ -323,10 +362,17 @@ pub fn field(ui: &mut Ui, value: &mut String, hint: &str, font: FontId, password
 pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(30.0, 17.0), Sense::click());
     if resp.clicked() { *on = !*on; resp.mark_changed(); }
-    let tt = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
-    ui.painter().rect_filled(rect, CornerRadius::same(9), if *on { mix(RAISED2, ACCENT, 0.85 * tt + 0.0) } else { RAISED2 });
+    // The knob springs across, overshoots, and stretches in the direction it travels.
+    let ctx = ui.ctx().clone();
+    let tt = crate::anim::spring(&ctx, resp.id.with("knob"), if *on { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
+    let v = crate::anim::velocity(&ctx, resp.id.with("knob")).abs();
+    let fill = tt.clamp(0.0, 1.0);
+    ui.painter().rect_filled(rect, CornerRadius::same(9), mix(mix(LIFT, TEXT, 0.12), mix(LIFT, ACCENT, 0.85), fill));
     let x = egui::lerp(rect.left() + 8.5..=rect.right() - 8.5, tt);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, if *on { INK } else { TEXT3 });
+    let stretch = (v / 14.0).min(0.6);
+    let press = if resp.is_pointer_button_down_on() { 1.5 } else { 0.0 };
+    let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(13.0 * (1.0 + stretch) + press * 2.0, 13.0 * (1.0 - stretch * 0.25)));
+    ui.painter().rect_filled(knob, CornerRadius::same(7), if fill > 0.5 { INK } else { TEXT3 });
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }

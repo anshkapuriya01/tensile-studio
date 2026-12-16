@@ -19,7 +19,9 @@ const USAGE: &str = "usage:
   tensilectl tool <name> '<json>' [workspace-dir]
   tensilectl skills
   tensilectl serve <workspace-dir> [seconds]
-  tensilectl quota
+  tensilectl quota [--live]                                  (--live asks Claude Code, Codex and Grok Build for their limits now)
+  tensilectl usage-series hours|days|months                  (the Library > Usage chart's buckets)
+  tensilectl transcribe <audio-or-video>                     (speech to text for attachments: local Whisper, else Groq/OpenAI)
   tensilectl runtimes
   tensilectl permissions [browser|computer] [ask|allow|deny]
   tensilectl git <workspace-dir>
@@ -194,7 +196,28 @@ async fn main() {
             println!("{}", tensile_core::skills::index(&all, &disabled, true));
         }
         "serve" => serve(&pos).await,
-        "quota" => quota(),
+        "quota" => {
+            if args.iter().any(|a| a == "--live") {
+                let t = Instant::now();
+                let n = tensile_core::usage::refresh_live().len();
+                println!("asked the CLIs in {:.1} s: {n} with limits", t.elapsed().as_secs_f64());
+            }
+            quota()
+        }
+        "usage-series" => {
+            use tensile_core::usage::{self as u, Granularity};
+            let g = match pos.get(1).map(String::as_str) { Some("hours") => Granularity::Hours, Some("days") => Granularity::Days, Some("months") => Granularity::Months, _ => usage() };
+            let entries = u::load(chrono::Utc::now() - chrono::Duration::days(400));
+            for b in u::series(&entries, g, chrono::Utc::now()) {
+                let fams: Vec<String> = b.by_family.iter().map(|(f, t)| format!("{f} {t}")).collect();
+                println!("{:<8} runs {:>3}  in {:>9}  out {:>8}  ${:.2}  {}", b.label, b.runs, b.input, b.output, b.cost_usd, fams.join(", "));
+            }
+        }
+        "transcribe" => {
+            let Some(f) = pos.get(1) else { usage() };
+            println!("engine: {}", tensile_core::transcribe::engine().unwrap_or("none"));
+            match tensile_core::transcribe::transcribe_cached(Path::new(f)) { Ok(t) => println!("{t}"), Err(e) => { eprintln!("{e}"); exit(1) } }
+        }
         "runtimes" => runtimes().await,
         "permissions" => permissions(&pos),
         "git" => git_cmd(&pos).await,
@@ -944,7 +967,8 @@ async fn cloud_cmd(sub: Option<&str>, terminal: bool) {
         Some("status") | None => {
             let Some(acc) = tcc::account() else { println!("not linked ({})", tcc::base_url()); exit(1) };
             match tcc::me(&need_token()).await {
-                Ok(me) => println!("@{} · {} ({}) · plan {}{} · {}", me.user.login, acc.host.name, acc.host.id, me.plan.status, if me.plan.active { " (active)" } else { "" }, tcc::base_url()),
+                Ok(me) => println!("@{} · {} ({}) · plan {}{}{} · {}", me.user.login, acc.host.name, acc.host.id, me.plan.status, if me.plan.active { " (active)" } else { "" },
+                    match me.plan.source.as_str() { "apple_iap" => " via the App Store", "complimentary" => " via free access", "dodo" => " via the web", _ => "" }, tcc::base_url()),
                 Err(e) => { eprintln!("{e}"); exit(1) }
             }
         }
@@ -956,7 +980,7 @@ async fn cloud_cmd(sub: Option<&str>, terminal: bool) {
             let acc = tcc::account().unwrap_or_else(|| { eprintln!("Not linked. Run: tensilectl cloud link"); exit(1) });
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<tcc::host::AppCall>();
             let opts = tcc::host::Options { token: need_token(), name: acc.host.name.clone(), version: tensile_core::updates::current_version().to_string(),
-                allow_terminal: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(terminal)) };
+                allow_terminal: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(terminal)), wake: None };
             let host = tcc::host::spawn(&tokio::runtime::Handle::current(), opts, tx, |st| println!("relay: {st:?}"));
             let settings = tensile_core::settings::StudioSettings::load();
             println!("serving {} as {} (Ctrl-C to stop; terminal {})", tcc::relay_url(), acc.host.name, if terminal { "on" } else { "off" });

@@ -10,6 +10,17 @@ pub fn get(account: &str) -> Option<String> {
     String::from_utf8(data).ok()
 }
 
+/// Whether an entry exists, from its attributes only: the secret is not read, so macOS never asks for the password.
+#[cfg(not(test))]
+pub fn exists(account: &str) -> bool { exists_in_keychain(SERVICE, account) }
+
+#[cfg_attr(test, allow(dead_code))]
+fn exists_in_keychain(service: &str, account: &str) -> bool {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+    ItemSearchOptions::new().class(ItemClass::generic_password()).service(service).account(account).load_attributes(true)
+        .search().map(|r| !r.is_empty()).unwrap_or(false)
+}
+
 /// None or "" deletes the entry. Returns true on success.
 #[cfg(not(test))]
 pub fn set(account: &str, value: Option<&str>) -> bool {
@@ -28,6 +39,9 @@ static TEST_STORE: once_cell::sync::Lazy<parking_lot::Mutex<std::collections::Ha
 pub fn get(account: &str) -> Option<String> { TEST_STORE.lock().get(account).cloned() }
 
 #[cfg(test)]
+pub fn exists(account: &str) -> bool { TEST_STORE.lock().contains_key(account) }
+
+#[cfg(test)]
 pub fn set(account: &str, value: Option<&str>) -> bool {
     let mut s = TEST_STORE.lock();
     s.remove(account);
@@ -42,8 +56,10 @@ mod tests {
     fn set_get_delete() {
         assert!(set("test.account", Some("abc")));
         assert_eq!(get("test.account").as_deref(), Some("abc"));
+        assert!(exists("test.account"));
         assert!(set("test.account", Some("")));
         assert_eq!(get("test.account"), None);
+        assert!(!exists("test.account"));
     }
 
     /// Hits the real login Keychain with a throwaway account. Run with `cargo test -p tensile-core real_keychain -- --ignored`.
@@ -56,7 +72,9 @@ mod tests {
         set_generic_password(SERVICE, acct, b"value-1").unwrap();
         set_generic_password(SERVICE, acct, b"value-2").unwrap();
         assert_eq!(get_generic_password(SERVICE, acct).unwrap(), b"value-2");
+        assert!(super::exists_in_keychain(SERVICE, acct));
         delete_generic_password(SERVICE, acct).unwrap();
         assert!(get_generic_password(SERVICE, acct).is_err());
+        assert!(!super::exists_in_keychain(SERVICE, acct));
     }
 }

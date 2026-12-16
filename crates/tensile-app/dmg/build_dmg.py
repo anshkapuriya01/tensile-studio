@@ -3,34 +3,14 @@
 
     python3 build_dmg.py <app> <icon.icns> <out.dmg>
 
-Finder draws icon labels from the window's background *colour*, and ignores any text colour stored in
-.DS_Store. A picture background alone leaves the names dark, which disappears on this canvas. Pinning a
-near-black background colour next to the picture makes the names white, which is what the art is designed for.
+Finder draws the icon names in black and ignores any text colour in .DS_Store, so the window
+background is white and the caption is dark.
 """
 import os
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def pin_white_labels():
-    """Stock dmgbuild sets a picture background and no colour, so Finder keeps dark labels."""
-    import dmgbuild.core as core
-
-    partial = core.DSStore.Partial
-    original = partial.__setitem__
-
-    def setitem(self, code, value):
-        if code == "icvp" and isinstance(value, dict) and value.get("backgroundType") == 2:
-            value = dict(value)
-            # Matches the canvas in make_dmg_background.py (about rgb 24).
-            value["backgroundColorRed"] = 0.09
-            value["backgroundColorGreen"] = 0.09
-            value["backgroundColorBlue"] = 0.09
-        return original(self, code, value)
-
-    partial.__setitem__ = setitem
 
 
 def main():
@@ -47,11 +27,10 @@ def main():
     sys.path.insert(0, HERE)
     import make_dmg_background
 
-    pin_white_labels()
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="tensile-dmg-") as art:
-        make_dmg_background.draw(1, "dark", os.path.join(art, "background.png"))
-        make_dmg_background.draw(2, "dark", os.path.join(art, "background@2x.png"))
+        make_dmg_background.draw(1, "light", os.path.join(art, "background.png"))
+        make_dmg_background.draw(2, "light", os.path.join(art, "background@2x.png"))
         build_dmg(
             out,
             "Tensile Studio",

@@ -55,6 +55,8 @@ pub struct CloudState {
     /// Live-run pushes: when the last went out, and the runs that were live then (sent once more when done).
     pushed_at: Option<Instant>,
     was_live: HashSet<String>,
+    /// Projects being read from disk into `State::away` for a remote message.
+    pub loading: HashSet<PathBuf>,
     /// Bumped to cancel an older poll loop (link or billing).
     pub generation: u64,
 }
@@ -64,7 +66,7 @@ impl Default for CloudState {
         let (app_tx, app_rx) = tokio::sync::mpsc::unbounded_channel();
         CloudState { account: None, token: None, me: None, error: None, busy: false, linking: None, confirm: None, host: None, status: None,
             allow_terminal: Arc::new(AtomicBool::new(false)), app_tx, app_rx, sheet: false, billing: Billing::Offer, billing_t: 0.0, freeze: None,
-            pending: vec![], pushed_at: None, was_live: HashSet::new(), generation: 0 }
+            pending: vec![], pushed_at: None, was_live: HashSet::new(), generation: 0 , loading: HashSet::new() }
     }
 }
 
@@ -72,6 +74,8 @@ impl CloudState {
     pub fn plan_active(&self) -> bool { self.me.as_ref().is_some_and(|m| m.plan.active) }
     pub fn online(&self) -> bool { matches!(self.status, Some(Status::Online)) }
 }
+
+fn canon(p: &Path) -> PathBuf { p.canonicalize().unwrap_or_else(|_| p.to_path_buf()) }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
@@ -124,7 +128,9 @@ impl State {
         if let Some(old) = self.cloud.host.take() { old.stop(); }
         let (Some(token), Some(acc)) = (self.cloud.token.clone(), self.cloud.account.clone()) else { return };
         let bg = self.bg.clone();
-        let opts = tc::cloud::host::Options { token, name: acc.host.name.clone(), version: tc::updates::current_version().to_string(), allow_terminal: self.cloud.allow_terminal.clone() };
+        let ctx = self.bg.ctx.clone();
+        let opts = tc::cloud::host::Options { token, name: acc.host.name.clone(), version: tc::updates::current_version().to_string(), allow_terminal: self.cloud.allow_terminal.clone(),
+            wake: Some(Arc::new(move || ctx.request_repaint())) };
         let host = tc::cloud::host::spawn(self.bg.rt.handle(), opts, self.cloud.app_tx.clone(), move |st| {
             bg.send(Box::new(move |s: &mut State| {
                 if st == Status::Unlinked { s.cloud_forget("This Mac was unlinked from Tensile Cloud."); return; }
@@ -331,11 +337,31 @@ impl State {
         self.cloud_push_runs();
     }
 
+    /// The project's chats are in memory: it is open on the Mac, or loaded into `away` for the iPhone.
     fn cloud_project_ready(&self, params: &Value) -> bool {
         let Some(p) = params.get("project").and_then(|v| v.as_str()) else { return true };
-        let open = self.workspace.as_deref().is_some_and(|w| same_dir(w, Path::new(p)));
-        let thread_ok = params.get("thread").and_then(|t| t.as_str()).is_none_or(|t| self.runs.iter().any(|r| r.thread() == t));
-        open && thread_ok
+        let open = self.is_open(Path::new(p));
+        let runs: Option<&Vec<tc::Run>> = if open { Some(&self.runs) } else { self.away.get(&canon(Path::new(p))) };
+        let Some(runs) = runs else { return false };
+        params.get("thread").and_then(|t| t.as_str()).is_none_or(|t| runs.iter().any(|r| r.thread() == t))
+    }
+
+    /// Loads a project that isn't open on the Mac into `away` (off the UI thread), once.
+    fn load_away(&mut self, project: &Path) {
+        let key = canon(project);
+        if self.away.contains_key(&key) || !self.cloud.loading.insert(key.clone()) { return; }
+        let ws = key.clone();
+        self.bg.blocking(move || {
+            let _ = crate::bridge::g("workspace::prepare", || tc::workspace::prepare(&ws));
+            crate::bridge::g("workspace::load_runs", || tc::workspace::load_runs(&ws)).unwrap_or_default()
+        }, move |s, runs| {
+            s.cloud.loading.remove(&key);
+            if s.is_open(&key) { return; }
+            let mut runs = runs.unwrap_or_default();
+            // Live runs started meanwhile stay.
+            if let Some(cur) = s.away.remove(&key) { for live in cur { if !runs.iter().any(|x| x.id == live.id) { runs.insert(0, live); } } }
+            s.away.insert(key, runs);
+        });
     }
 
     fn projects(&self) -> Vec<Value> {
@@ -353,19 +379,21 @@ impl State {
 
     fn cloud_answer(&mut self, call: AppCall) {
         let p = &call.params;
-        let current = |s: &State| p.get("project").and_then(|v| v.as_str()).is_some_and(|pr| s.workspace.as_deref().is_some_and(|w| same_dir(w, Path::new(pr))));
         let result: Result<Value, String> = match call.method.as_str() {
             "projects.list" => Ok(Value::Array(self.projects())),
+            "projects.add" => self.cloud_add_project(p.get("path").and_then(|v| v.as_str()).unwrap_or("")),
             "workspace.current" => Ok(self.workspace.as_ref().map(|w| json!(w.to_string_lossy())).unwrap_or(Value::Null)),
             "agents.list" => Ok(Value::Array(self.agents.iter().map(|a| json!({"id": a.id, "name": a.name, "family": a.family, "model": a.model, "available": a.available})).collect())),
-            // Null: not the open project, so the relay task reads it from disk.
-            "threads.list" => Ok(if current(self) { tc::cloud::serve::threads(&self.runs) } else { Value::Null }),
-            "thread.get" => Ok(if current(self) {
-                match tc::cloud::serve::thread(&self.runs, p.get("thread").and_then(|t| t.as_str()).unwrap_or("")) { Some(v) => v, None => { let _ = call.reply.send(Err("No such chat.".into())); return; } }
-            } else { Value::Null }),
+            // The open project's chats, or those of a project the iPhone is working in (`away`, with its live runs).
+            // Null: neither, so the relay task reads it from disk.
+            "threads.list" => Ok(match self.project_runs(p) { Some(runs) => tc::cloud::serve::threads(runs), None => Value::Null }),
+            "thread.get" => Ok(match self.project_runs(p) {
+                Some(runs) => match tc::cloud::serve::thread(runs, p.get("thread").and_then(|t| t.as_str()).unwrap_or("")) { Some(v) => v, None => { let _ = call.reply.send(Err("No such chat.".into())); return; } },
+                None => Value::Null,
+            }),
             "run.stop" => {
                 let id = p.get("runId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                if self.runs.iter().any(|r| r.id == id && r.status.is_active()) { self.cancel_run(&id); Ok(json!({"ok": true})) } else { Err("That run isn't running.".into()) }
+                if self.all_runs().any(|r| r.id == id && r.status.is_active()) { self.cancel_run(&id); Ok(json!({"ok": true})) } else { Err("That run isn't running.".into()) }
             }
             "thread.send" => { self.cloud_send(call); return; }
             m => Err(format!("Unknown method {m}")),
@@ -373,7 +401,33 @@ impl State {
         let _ = call.reply.send(result);
     }
 
-    /// A message from the browser: a new chat, or the next turn of one. Opens its project first if another is open.
+    /// A folder chosen on the iPhone becomes one of Tensile's projects (a recent), without opening it: the Mac keeps its
+    /// screen. Only folders inside the home folder, and not the home folder itself.
+    pub(crate) fn cloud_add_project(&mut self, path: &str) -> Result<Value, String> {
+        let home = tc::paths::home().canonicalize().unwrap_or_else(|_| tc::paths::home());
+        let dir = Path::new(path).canonicalize().map_err(|_| "That folder isn't on this Mac.".to_string())?;
+        if !dir.is_dir() { return Err("That isn't a folder.".into()); }
+        if !dir.starts_with(&home) || dir == home { return Err("Choose a folder inside your home folder.".into()); }
+        let s = dir.to_string_lossy().to_string();
+        if !self.settings.recent_workspaces.iter().any(|q| same_dir(Path::new(q), &dir)) {
+            // After the open project, so the Mac still reopens what it had open at the next launch.
+            let at = usize::from(self.workspace.is_some() && !self.settings.recent_workspaces.is_empty());
+            self.settings.recent_workspaces.insert(at, s.clone());
+            self.settings.recent_workspaces.truncate(12);
+        }
+        if let Some(h) = &self.cloud.host { h.event("project.changed", json!({"project": s})); }
+        let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| s.clone());
+        Ok(json!({"path": s, "name": name, "current": self.is_open(&dir)}))
+    }
+
+    /// The runs held for `params.project`: the open project's, or the `away` copy of another project.
+    fn project_runs(&self, params: &Value) -> Option<&Vec<tc::Run>> {
+        let pr = Path::new(params.get("project").and_then(|v| v.as_str())?);
+        if self.is_open(pr) { Some(&self.runs) } else { self.away.get(&canon(pr)) }
+    }
+
+    /// A message from the iPhone or browser: a new chat, or the next turn of one, in any of Tensile's projects. It runs
+    /// in the background: the Mac keeps its open project, screen, composer and attachments.
     fn cloud_send(&mut self, call: AppCall) {
         let p = call.params.clone();
         let Some(project) = p.get("project").and_then(|v| v.as_str()).map(PathBuf::from) else { let _ = call.reply.send(Err("Missing project.".into())); return };
@@ -383,49 +437,56 @@ impl State {
             let _ = call.reply.send(Err("That project isn't one of Tensile Studio's projects.".into()));
             return;
         }
-        if !self.workspace.as_deref().is_some_and(|w| same_dir(w, &project)) {
-            if self.live_runs() > 0 { let _ = call.reply.send(Err("Another project has a run in progress on the Mac. Wait for it or stop it first.".into())); return; }
-            self.open_workspace(project.clone());
-            self.toast(format!("Opened {} for a message from Tensile Cloud.", project.file_name().unwrap_or_default().to_string_lossy()), false);
-        }
-        if !self.cloud_project_ready(&p) { self.cloud.pending.push((call, Instant::now())); return; }
-        let agent = p.get("agent").and_then(|v| v.as_str()).filter(|a| self.agent(Some(a)).is_some_and(|x| x.available)).map(String::from);
-        let before = self.runs.first().map(|r| r.id.clone());
-        let thread = p.get("thread").and_then(|v| v.as_str()).map(String::from);
-        match &thread {
-            Some(t) => { self.send_follow_up(t, tc::FollowUpKind::FollowUp, &message, agent); }
-            None => {
-                // Uses the composer path (skills, prompts, attachments) without disturbing what's typed on the Mac.
-                let saved = (std::mem::take(&mut self.composer), self.actor_id.take(), std::mem::take(&mut self.composer_attachments), self.selected_thread.clone());
-                self.composer = message.clone();
-                self.actor_id = agent;
-                self.start_direct();
-                (self.composer, self.actor_id, self.composer_attachments, self.selected_thread) = saved;
+        let open = self.is_open(&project);
+        if !open { self.load_away(&project); }
+        if !self.cloud_project_ready(&p) {
+            if open || self.away.contains_key(&canon(&project)) {
+                // Loaded, but no such chat (it was deleted on the Mac).
+                if p.get("thread").and_then(|t| t.as_str()).is_some() && !self.cloud.loading.contains(&canon(&project)) { let _ = call.reply.send(Err("No such chat.".into())); return; }
             }
+            self.cloud.pending.push((call, Instant::now()));
+            return;
         }
-        let started = self.runs.first().filter(|r| Some(&r.id) != before.as_ref() && r.status.is_active()).map(|r| (r.thread().to_string(), r.id.clone()));
+        let agent = p.get("agent").and_then(|v| v.as_str()).filter(|a| self.agent(Some(a)).is_some_and(|x| x.available)).map(String::from);
+        let before: HashSet<String> = self.all_runs().map(|r| r.id.clone()).collect();
+        let thread = p.get("thread").and_then(|v| v.as_str()).map(String::from);
+        let result: Result<(), String> = match &thread {
+            Some(t) => {
+                // Never takes the Mac's own pending attachments.
+                let atts = std::mem::take(&mut self.composer_attachments);
+                let ok = self.send_follow_up_in(&project, t, tc::FollowUpKind::FollowUp, &message, agent);
+                self.composer_attachments = atts;
+                if ok { Ok(()) } else { Err("Tensile Studio couldn't send that. The chat may still be working; check the Mac.".into()) }
+            }
+            None => self.start_remote(&project, message, agent).map(|_| ()),
+        };
+        if let Err(e) = result { let _ = call.reply.send(Err(e)); return; }
+        // A follow-up past the context limit starts a compaction first: that run is the one to follow.
+        let started = self.all_runs().find(|r| !before.contains(&r.id) && r.status.is_active()).map(|r| (r.thread().to_string(), r.id.clone()));
+        if let Some((_, _)) = &started { if !open { self.toast(format!("Working in {} for your iPhone.", project.file_name().unwrap_or_default().to_string_lossy()), false); } }
         let _ = call.reply.send(match started {
             Some((thread, run)) => Ok(json!({"thread": thread, "runId": run})),
             None => Err("Tensile Studio couldn't start that run. Check the Mac for a message.".into()),
         });
     }
 
-    /// Sends `runs.changed` for the open project's live runs (twice a second), and each run once more when it ends.
+    /// Sends `runs.changed` for live runs in every project (twice a second), and each run once more when it ends.
     fn cloud_push_runs(&mut self) {
         let Some(host) = &self.cloud.host else { return };
         if !matches!(host.status(), Status::Online) || host.clients.lock().is_empty() { self.cloud.was_live.clear(); return; }
-        let live: HashSet<String> = self.runs.iter().filter(|r| r.status.is_active()).map(|r| r.id.clone()).collect();
+        let live: HashSet<String> = self.all_runs().filter(|r| r.status.is_active()).map(|r| r.id.clone()).collect();
         // While something runs: every 500 ms (answers stream in); then once more so the browser sees how it ended.
         if live.is_empty() && self.cloud.was_live.is_empty() { return; }
         if !live.is_empty() && self.cloud.pushed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return; }
-        let Some(ws) = self.workspace.clone() else { return };
-        let runs: Vec<Value> = self.runs.iter().filter(|r| live.contains(&r.id) || self.cloud.was_live.contains(&r.id)).map(|r| {
+        // One event per project.
+        let mut by: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        for r in self.all_runs().filter(|r| live.contains(&r.id) || self.cloud.was_live.contains(&r.id)) {
             let mut t = tc::cloud::serve::turn(r);
             t["thread"] = json!(r.thread());
             t["title"] = json!(r.title);
-            t
-        }).collect();
-        host.event("runs.changed", json!({"project": ws.to_string_lossy(), "runs": runs}));
+            by.entry(r.workspace_path.clone()).or_default().push(t);
+        }
+        for (project, runs) in by { host.event("runs.changed", json!({"project": project, "runs": runs})); }
         self.cloud.pushed_at = Some(Instant::now());
         self.cloud.was_live = live;
     }

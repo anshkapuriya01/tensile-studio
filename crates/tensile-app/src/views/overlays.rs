@@ -4,41 +4,96 @@ use crate::bridge::{self, SettingsIo};
 use crate::state::{self, Section, State};
 use crate::theme::{self as t, *};
 use crate::views;
+use crate::icons::{self, Ic};
 use crate::widgets as w;
 use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, Id, Ui};
 use tensile_core::permissions::ControlDecision;
 use tensile_core::PermissionMode;
 
+/// The bottom bar (T3 Code style). Left: project and branch. Right: usage, Tools (installer), the terminal
+/// and the files panel. Everything else lives in the screens or the command palette.
 pub fn status_bar(ui: &mut Ui, s: &mut State) {
     ui.horizontal_centered(|ui| {
-        ui.spacing_mut().item_spacing.x = 14.0;
-        if let Some(ws) = &s.workspace { w::text(ui, format!("▢ {}", bridge::tilde(&ws.to_string_lossy())), t::mono(9.5), TEXT2); }
+        ui.spacing_mut().item_spacing.x = 12.0;
+        if let Some(ws) = &s.workspace {
+            let name = ws.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            bar_label(ui, Ic::Folder, &name, TEXT2).on_hover_text(bridge::tilde(&ws.to_string_lossy()));
+        }
         if let Some(g) = s.git_status.clone().filter(|g| g.is_repo) {
-            let mut l = format!("⌥ {}", g.branch);
+            let mut l = g.branch.clone();
             if !g.files.is_empty() { l.push_str(&format!("  {} changed", g.files.len())); }
-            if g.ahead > 0 { l.push_str(&format!("  ↑{}", g.ahead)); }
-            if g.behind > 0 { l.push_str(&format!("  ↓{}", g.behind)); }
-            if w::link(ui, &l, t::mono(9.5), TEXT2).clicked() { s.section = Section::Changes; }
+            if g.ahead > 0 { l.push_str(&format!("  {} to push", g.ahead)); }
+            if g.behind > 0 { l.push_str(&format!("  {} to pull", g.behind)); }
+            if bar_label(ui, Ic::Branch, &l, TEXT3).on_hover_text("Changes  ⌘2").clicked() { s.section = Section::Changes; }
         }
         if let Some(b) = &s.git_busy { w::spinner(ui, 9.0); w::text(ui, b, t::mono(9.5), ACCENT); }
+        if s.settings.permission == PermissionMode::FullAuto { w::text(ui, "Full auto", t::mono_m(9.5), AMBER).on_hover_text("Agents run commands and edit files without asking. Change it in the composer."); }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let p = s.settings.permission;
-            w::text(ui, p.title(), t::mono_m(9.5), if p == PermissionMode::FullAuto { AMBER } else { TEXT2 });
-            let n = s.available_agents().count();
-            let r = w::text(ui, format!("{n} agents"), t::mono(9.5), TEXT2);
-            let missing = bridge::missing_list();
-            if !missing.is_empty() { r.on_hover_text(format!("Engine functions not available yet: {}", missing.join(", "))); }
-            let tokens: i64 = s.runs.iter().map(|r| r.usage.total()).sum();
-            w::text(ui, format!("{} tokens", bridge::fmt_tokens(tokens)), t::mono(9.5), TEXT2);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if s.workspace.is_some() && icons::button(ui, Ic::PanelRight, 24.0, s.show_explorer).on_hover_text("Files  ⌘B").clicked() { s.show_explorer = !s.show_explorer; }
+            if icons::button(ui, Ic::Terminal, 24.0, s.show_terminal).on_hover_text("Terminal  ⌘J").clicked() { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
+            if icons::button(ui, Ic::Command, 24.0, s.ov.palette).on_hover_text("Command palette  ⌘K").clicked() { crate::views::palette::toggle(s); }
+            tools_button(ui, s);
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 12.0;
             views::quota::status_chips(ui, s);
             let live = s.live_thread_count();
             if s.live_runs() > 0 {
-                w::text(ui, format!("{live} thread{} running", if live == 1 { "" } else { "s" }), t::mono_m(9.5), ACCENT);
+                w::text(ui, format!("{live} running"), t::mono_m(9.5), ACCENT);
                 w::thinking_orb(ui, 14.0, w::OrbState::Working, Some(ACCENT));
             }
             if s.discovering { w::text(ui, "finding agents…", t::mono(9.5), TEXT3); w::thinking_orb(ui, 14.0, w::OrbState::Searching, Some(ACCENT)); }
         });
     });
+}
+
+/// Icon and text in the bottom bar; clickable.
+fn bar_label(ui: &mut Ui, ic: Ic, text: &str, color: egui::Color32) -> egui::Response {
+    let g = w::galley(ui, text, t::mono(9.5), color, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 22.0), egui::Sense::click());
+    let hover = resp.hovered();
+    let c = if hover { TEXT } else { color };
+    icons::at(ui.painter(), egui::pos2(rect.left() + 6.0, rect.center().y), 12.0, ic, c);
+    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 18.0, rect.center().y - g.size().y / 2.0), g, c);
+    if hover { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp
+}
+
+/// Tools: agent CLIs, local model apps, MarkItDown and Ponytail. A count shows how many aren't installed.
+fn tools_button(ui: &mut Ui, s: &mut State) {
+    let missing = state::TOOLS.iter().filter(|t| matches!(s.tool_installed.get(t.id), Some(None))).count();
+    let active = s.section == Section::Library && s.library_tab == state::LibraryTab::Tools;
+    let g = w::galley(ui, "Tools", t::mono(9.5), TEXT2, 0.0);
+    let badge = (missing > 0).then(|| w::galley(ui, &missing.to_string(), t::mono_m(8.5), TEXT, 0.0));
+    let bw = badge.as_ref().map(|b| b.size().x + 12.0).unwrap_or(0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 30.0 + bw, 22.0), egui::Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), Id::new("tools-pop"));
+    if active || open || resp.hovered() { ui.painter().rect_filled(rect, CornerRadius::same(6), if active || open { RAISED2 } else { RAISED }); }
+    icons::at(ui.painter(), egui::pos2(rect.left() + 11.0, rect.center().y), 12.0, Ic::Package, TEXT2);
+    ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g.clone(), TEXT2);
+    if let Some(b) = badge {
+        let br = egui::Rect::from_min_size(egui::pos2(rect.left() + 26.0 + g.size().x, rect.center().y - 7.0), vec2(b.size().x + 8.0, 14.0));
+        ui.painter().rect_filled(br, CornerRadius::same(7), LIFT);
+        ui.painter().galley(br.center() - b.size() / 2.0, b, TEXT);
+    }
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    let resp = resp.on_hover_text("Tools installer");
+    egui::Popup::from_toggle_button_response(&resp).id(Id::new("tools-pop")).width(300.0).frame(views::popup_frame()).gap(8.0).align(egui::RectAlign::TOP_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(290.0);
+            egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 4 }).show(ui, |ui| {
+                w::text(ui, "Tools", t::ui_m(12.5), TEXT);
+                ui.add_space(2.0);
+                let have = state::TOOLS.len() - missing;
+                w::wrap(ui, format!("{have} of {} installed. Agent CLIs, local model apps, MarkItDown and Ponytail, with what each costs.", state::TOOLS.len()), t::ui(11.0), TEXT3);
+            });
+            let mut close = false;
+            if views::menu_row(ui, "⊕", if missing > 0 { "Open the tools installer" } else { "Manage tools" }, false).clicked() {
+                s.section = Section::Library; s.library_tab = state::LibraryTab::Tools; s.refresh_tools(); close = true;
+            }
+            if views::menu_row(ui, "⟳", "Find agents again  ⌘⇧R", false).clicked() { s.refresh_agents(); close = true; }
+            if close { egui::Popup::close_id(ui.ctx(), Id::new("tools-pop")); }
+        });
 }
 
 /// Rename a chat (sidebar double-click or right-click > Rename chat).

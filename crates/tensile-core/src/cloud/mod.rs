@@ -44,6 +44,19 @@ pub struct Plan {
     #[serde(default)] pub price: String,
     #[serde(default)] pub mode: String,
     #[serde(default)] pub manageable: bool,
+    /// What gives access right now: "dodo" (web), "complimentary" (free access), "apple_iap" (the iPhone app's
+    /// App Store subscription) or "none". Empty from a server that predates it.
+    #[serde(default)] pub source: String,
+    /// When free access ends (ms), if that's what gives access.
+    #[serde(default)] pub comped_until: Option<i64>,
+}
+
+impl Plan {
+    pub fn is_app_store(&self) -> bool { self.source == "apple_iap" }
+    pub fn is_complimentary(&self) -> bool { self.source == "complimentary" }
+    /// The Dodo customer portal only manages a web plan: an App Store subscription is managed on the iPhone, and a
+    /// stale Dodo customer from an earlier web plan must not send an App Store subscriber there.
+    pub fn web_billing_manageable(&self) -> bool { self.manageable && !self.is_app_store() && !self.is_complimentary() }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -94,12 +107,17 @@ impl std::fmt::Display for CloudError {
 
 fn account_path() -> std::path::PathBuf { crate::paths::tensile_root().join("cloud.json") }
 
+/// The macOS Keychain account that holds the host token. Isolated whenever `TENSILE_CLOUD_URL` points away from the
+/// real server (`wrangler dev` while developing Tensile Cloud itself): that must never read, overwrite or erase the
+/// user's real saved link, which lives under the plain `KEYCHAIN_ACCOUNT` name.
+fn keychain_account() -> &'static str { if base_url() == DEFAULT_URL { KEYCHAIN_ACCOUNT } else { "tensile-cloud-host-token-test" } }
+
 pub fn account() -> Option<Account> {
     let a: Account = serde_json::from_slice(&std::fs::read(account_path()).ok()?).ok()?;
     token().is_some().then_some(a)
 }
 
-pub fn token() -> Option<String> { crate::keychain::get(KEYCHAIN_ACCOUNT).filter(|t| valid_token(t)) }
+pub fn token() -> Option<String> { crate::keychain::get(keychain_account()).filter(|t| valid_token(t)) }
 
 /// A host token as the server issues it: `tch_` and URL-safe characters (it goes into an HTTP header).
 fn valid_token(t: &str) -> bool {
@@ -107,14 +125,14 @@ fn valid_token(t: &str) -> bool {
 }
 
 pub fn save_account(token: &str, a: &Account) -> Result<(), String> {
-    if !crate::keychain::set(KEYCHAIN_ACCOUNT, Some(token)) { return Err("Couldn't save the Tensile Cloud token in the Keychain.".into()); }
+    if !crate::keychain::set(keychain_account(), Some(token)) { return Err("Couldn't save the Tensile Cloud token in the Keychain.".into()); }
     let p = account_path();
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
     std::fs::write(&p, serde_json::to_vec_pretty(a).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 pub fn forget_account() {
-    crate::keychain::set(KEYCHAIN_ACCOUNT, None);
+    crate::keychain::set(keychain_account(), None);
     let _ = std::fs::remove_file(account_path());
 }
 
@@ -396,5 +414,20 @@ mod tests {
         assert_eq!(me.user.avatar_url.as_deref(), Some("https://a"));
         assert_eq!(me.host.unwrap().id, "h1");
         assert!(me.hosts[0].online);
+        assert!(me.plan.web_billing_manageable(), "an older server without `source`: the web plan is managed on the web");
+    }
+
+    #[test]
+    fn app_store_and_free_plans_are_not_sent_to_the_web_portal() {
+        // An App Store subscriber who once had a Dodo customer: active, manageable on the server, but not on the web.
+        let apple: Plan = serde_json::from_value(serde_json::json!({"active": true, "status": "cancelled", "renewsAt": 1796659518670i64,
+            "compedUntil": null, "price": "$5/month", "mode": "live_mode", "manageable": true, "source": "apple_iap"})).unwrap();
+        assert!(apple.active && apple.is_app_store() && !apple.web_billing_manageable());
+        let free: Plan = serde_json::from_value(serde_json::json!({"active": true, "status": "active", "renewsAt": null,
+            "compedUntil": 1796659518670i64, "price": "$5/month", "mode": "live_mode", "manageable": true, "source": "complimentary"})).unwrap();
+        assert!(free.is_complimentary() && free.comped_until == Some(1796659518670) && !free.web_billing_manageable());
+        let web: Plan = serde_json::from_value(serde_json::json!({"active": true, "status": "active", "renewsAt": 1, "price": "$5/month",
+            "manageable": true, "source": "dodo"})).unwrap();
+        assert!(web.web_billing_manageable());
     }
 }

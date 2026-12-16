@@ -21,6 +21,7 @@ pub mod file_blocks;
 pub mod text;
 pub mod attachments;
 pub mod markdown;
+pub mod transcribe;
 pub mod compaction;
 pub mod updates;
 pub mod ponytail;

@@ -95,6 +95,28 @@ pub fn list_files(project: &Path, rel: &str) -> Result<Value, String> {
     Ok(Value::Array(entries.into_iter().take(2000).map(|x| x.2).collect()))
 }
 
+/// The sub-folders of `path` (absolute; empty = `home`), for choosing a project from the iPhone. Only folders inside
+/// `home` are listed, never files, hidden folders, ~/Library or build output.
+pub fn list_folders(home: &Path, path: &str) -> Result<Value, String> {
+    let home = home.canonicalize().map_err(|e| e.to_string())?;
+    let dir = if path.trim().is_empty() { home.clone() } else { Path::new(path).canonicalize().map_err(|_| "That folder isn't on this Mac.".to_string())? };
+    if !dir.starts_with(&home) { return Err("Only folders in your home folder can be chosen.".into()); }
+    if !dir.is_dir() { return Err("That isn't a folder.".into()); }
+    let mut folders: Vec<(String, Value)> = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().to_string();
+        let p = e.path();
+        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) || !p.is_dir() { return None; }
+        if dir == home && matches!(name.as_str(), "Library" | "Applications") { return None; }
+        let real = p.canonicalize().ok().filter(|r| r.starts_with(&home))?;
+        Some((name.to_lowercase(), json!({"name": name, "path": real.to_string_lossy(), "git": real.join(".git").exists()})))
+    }).collect();
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    let parent = dir.parent().filter(|p| p.starts_with(&home)).map(|p| p.to_string_lossy().to_string());
+    let name = if dir == home { "Home".to_string() } else { dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+    Ok(json!({"path": dir.to_string_lossy(), "name": name, "parent": parent, "home": dir == home, "git": dir.join(".git").exists(),
+        "folders": folders.into_iter().take(1000).map(|x| x.1).collect::<Vec<_>>()}))
+}
+
 fn image_mime(p: &Path) -> Option<&'static str> {
     Some(match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "ico" => "image/x-icon",
@@ -127,6 +149,24 @@ pub fn read_file(project: &Path, rel: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_stay_inside_home() {
+        let home = std::env::temp_dir().join(format!("ts-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for d in ["Code/app/.git", "Code/site", ".secret", "Library", "node_modules"] { std::fs::create_dir_all(home.join(d)).unwrap(); }
+        std::fs::write(home.join("Code/notes.txt"), "x").unwrap();
+        let top = list_folders(&home, "").unwrap();
+        let names: Vec<&str> = top["folders"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Code"], "no hidden folders, Library or build output");
+        assert!(top["parent"].is_null() && top["home"] == true);
+        let code = list_folders(&home, top["folders"][0]["path"].as_str().unwrap()).unwrap();
+        let sub: Vec<(&str, bool)> = code["folders"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["git"].as_bool().unwrap())).collect();
+        assert_eq!(sub, [("app", true), ("site", false)], "folders only, git repos marked");
+        assert!(list_folders(&home, home.parent().unwrap().to_str().unwrap()).is_err(), "outside home is refused");
+        assert!(list_folders(&home, &format!("{}/Code/../..", home.display())).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn paths_stay_inside_the_project() {

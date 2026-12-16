@@ -16,6 +16,18 @@ pub struct Driver {
     quit: bool,
     /// The current step's one-time setup ran.
     started: bool,
+    /// `terminal` step: the command still to type into the shell.
+    term_cmd: Option<String>,
+    /// `remote` step: the reply to the relay call it sent, and which call is in flight.
+    remote_rx: Option<tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>>>,
+    remote_phase: u8,
+    /// Close the attachment viewer before the next step.
+    close_viewer: bool,
+}
+
+/// TENSILE_SNAPSHOT_ATTACH: comma-separated files for the attachment steps.
+fn snapshot_files() -> Vec<PathBuf> {
+    std::env::var("TENSILE_SNAPSHOT_ATTACH").unwrap_or_default().split(',').map(|p| PathBuf::from(p.trim())).filter(|p| p.exists()).collect()
 }
 
 impl Driver {
@@ -24,12 +36,13 @@ impl Driver {
         let _ = std::fs::create_dir_all(&dir);
         let steps = std::env::var("TENSILE_SNAPSHOT_SECTIONS").unwrap_or_else(|_| "home,settings,library,runs".into())
             .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        Some(Driver { dir, steps, i: 0, since: Instant::now() + Duration::from_secs(2), requested: false, started: false, quit: std::env::var("TENSILE_SNAPSHOT_QUIT").is_ok_and(|v| v == "1") })
+        Some(Driver { dir, steps, i: 0, since: Instant::now() + Duration::from_secs(2), requested: false, started: false, term_cmd: None, remote_rx: None, remote_phase: 0, close_viewer: false, quit: std::env::var("TENSILE_SNAPSHOT_QUIT").is_ok_and(|v| v == "1") })
     }
 
     /// Before the frame: switch to the current step's section and ask for a screenshot once it settled.
     pub fn step(&mut self, ctx: &egui::Context, s: &mut State) {
         ctx.request_repaint_after(Duration::from_millis(100));
+        if std::mem::take(&mut self.close_viewer) { s.viewer = None; }
         let Some(step) = self.steps.get(self.i).cloned() else {
             if self.quit { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
             return;
@@ -46,6 +59,62 @@ impl Driver {
             self.next(1500);
             return;
         }
+        // `remote`: what the iPhone does through Tensile Cloud, without the relay. With Settings open on the Mac and
+        // another project open, sends `thread.send` for TENSILE_SNAPSHOT_REMOTE_PROJECT (prompt TENSILE_SNAPSHOT_PROMPT,
+        // agent TENSILE_SNAPSHOT_AGENT), waits for the run, then asks `threads.list` for that project. Prints what
+        // happened and takes a screenshot of the Mac, which should still show Settings and its own project.
+        if step == "remote" {
+            let send = |s: &mut State, method: &str, params: serde_json::Value| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let _ = s.cloud.app_tx.send(tensile_core::cloud::host::AppCall { from: "snapshot".into(), method: method.into(), params, reply: tx });
+                rx
+            };
+            let proj = std::env::var("TENSILE_SNAPSHOT_REMOTE_PROJECT").unwrap_or_default();
+            match self.remote_phase {
+                0 => {
+                    if s.agents.is_empty() || s.workspace.is_none() { return; }
+                    s.section = crate::state::Section::Settings;
+                    if std::env::var("TENSILE_SNAPSHOT_REMOTE_ADD").is_ok() {
+                        // As the iPhone does: choose the folder, then work in it. The Mac must not switch to it.
+                        let before = (s.workspace.clone(), s.section);
+                        let r = s.cloud_add_project(&proj);
+                        eprintln!("[snapshot] remote: projects.add -> {r:?}; recents {:?}; Mac unchanged: {}", s.settings.recent_workspaces, before == (s.workspace.clone(), s.section));
+                    } else if !s.settings.recent_workspaces.contains(&proj) { s.settings.recent_workspaces.push(proj.clone()); }
+                    let msg = std::env::var("TENSILE_SNAPSHOT_PROMPT").unwrap_or_else(|_| "Reply with exactly one word: pong".into());
+                    let agent = std::env::var("TENSILE_SNAPSHOT_AGENT").ok();
+                    eprintln!("[snapshot] remote: Mac shows {:?} in {:?}; sending a chat for {proj}", s.section, s.workspace);
+                    let thread = std::env::var("TENSILE_SNAPSHOT_REMOTE_THREAD").ok();
+                    self.remote_rx = Some(send(s, "thread.send", serde_json::json!({"project": proj, "message": msg, "agent": agent, "thread": thread})));
+                    self.remote_phase = 1;
+                }
+                1 | 3 => {
+                    let Some(rx) = self.remote_rx.as_mut() else { return };
+                    match rx.try_recv() {
+                        Ok(r) => {
+                            let what = if self.remote_phase == 1 { "thread.send" } else { "threads.list" };
+                            eprintln!("[snapshot] remote: {what} -> {}", match &r { Ok(v) => v.to_string().chars().take(400).collect::<String>(), Err(e) => format!("ERROR {e}") });
+                            eprintln!("[snapshot] remote: Mac still shows {:?} in {:?}; live runs {}", s.section, s.workspace, s.live_runs());
+                            self.remote_rx = None;
+                            self.remote_phase += 1;
+                        }
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+                        Err(_) => { eprintln!("[snapshot] remote: no reply"); self.remote_rx = None; self.remote_phase += 1; }
+                    }
+                }
+                2 => {
+                    if s.live_runs() > 0 && Instant::now() < self.since + Duration::from_secs(240) { return; }
+                    for (k, v) in &s.away {
+                        if let Some(r) = v.first() { eprintln!("[snapshot] remote: away {} holds {} runs; newest {:?}: {:?}", k.display(), v.len(), r.status, r.answer().chars().take(120).collect::<String>()); }
+                    }
+                    self.remote_rx = Some(send(s, "threads.list", serde_json::json!({"project": proj})));
+                    self.remote_phase = 3;
+                }
+                _ => {
+                    if !self.requested { self.requested = true; ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(step.clone()))); }
+                }
+            }
+            return;
+        }
         if step == "wait" {
             if s.live_runs() == 0 || Instant::now() > self.since + Duration::from_secs(240) { self.next(1500); }
             return;
@@ -56,7 +125,10 @@ impl Driver {
         if !self.started {
             self.started = true;
             s.ov.palette = false; s.ov.guide = false; s.ov.first_run = false;
+            egui::Popup::close_all(ctx);
+            if step != "terminal" { s.show_terminal = false; }
             if !step.starts_with("preview") { s.preview = None; }
+            ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("snapshot-icons")); d.remove_temp::<bool>(egui::Id::new("snapshot-logos")); d.remove_temp::<bool>(egui::Id::new("snapshot-scroll-top")); });
             match step.as_str() {
                 st if st == "palette" || st.starts_with("palette=") => {
                     s.ov.palette = true; s.ov.palette_index = 0; s.ensure_all_files();
@@ -119,6 +191,47 @@ impl Driver {
                     s.cloud.freeze = std::env::var("TENSILE_SNAPSHOT_BILLING_AT").ok().and_then(|v| v.parse().ok());
                 }
                 "discover" => { s.section = crate::state::Section::Home; s.selected_thread = None; if !s.discovering { s.refresh_agents(); } }
+                // The terminal drawer with a command typed into its shell (TENSILE_SNAPSHOT_TERM, default `ls -la`).
+                "terminal" => {
+                    s.show_terminal = true; s.terminal_focus = true;
+                    let cmd = std::env::var("TENSILE_SNAPSHOT_TERM").unwrap_or_else(|_| "ls -la".into());
+                    self.term_cmd = Some(cmd);
+                }
+                // Popups: the model picker (T3 Code style) and the bottom bar's tools menu.
+                "picker" => { s.section = crate::state::Section::Home; s.selected_thread = None; egui::Popup::open_id(ctx, egui::Id::new("composer-agent")); }
+                "picker-search" => { s.section = crate::state::Section::Home; s.selected_thread = None; egui::Popup::open_id(ctx, egui::Id::new("composer-agent"));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("composer-agent").with("q"), std::env::var("TENSILE_SNAPSHOT_PALETTE").unwrap_or_else(|_| "gpt".into()))); }
+                "tools-pop" => egui::Popup::open_id(ctx, egui::Id::new("tools-pop")),
+                "icons" => ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-icons"), true)),
+                "logos" => ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-logos"), true)),
+                // The newest chat with its thinking and tool steps opened (and the first shell command's output).
+                "thread-open" => {
+                    s.section = crate::state::Section::Home;
+                    let Some(th) = s.threads().first().cloned() else { self.started = false; return; };
+                    s.selected_thread = Some(th.id.clone());
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-scroll-top"), true));
+                    for i in &th.runs {
+                        let Some(r) = s.runs.get(*i) else { continue };
+                        ctx.data_mut(|d| {
+                            if std::env::var_os("TENSILE_SNAPSHOT_STEPS_ONLY").is_none() { d.insert_temp(egui::Id::new(("think", &r.id)), true); }
+                            d.insert_temp(egui::Id::new(("steps", &r.id)), true);
+                            if let Some(c) = r.tool_calls.iter().find(|c| c.input.contains("\"command\"")) { d.insert_temp(egui::Id::new(("tool", &r.id, &c.id)), true); }
+                        });
+                    }
+                }
+                // Attachments (TENSILE_SNAPSHOT_ATTACH, comma separated): the composer's preview cards, and the viewer
+                // on one of them (`viewer:<index>`, `viewer-play:<index>` starts playback first).
+                "attach" => {
+                    s.section = crate::state::Section::Home; s.selected_thread = None; s.viewer = None;
+                    s.composer_attachments.clear();
+                    s.add_attachments(snapshot_files());
+                }
+                st if st.starts_with("viewer") => {
+                    let files = snapshot_files();
+                    let i = st.split(':').nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    crate::views::viewer::open(s, files, i);
+                    if st.starts_with("viewer-play") { ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-play"), true)); }
+                }
                 "suggest" => {
                     s.section = crate::state::Section::Home; s.selected_thread = None; s.actor_id = None;
                     s.composer = std::env::var("TENSILE_SNAPSHOT_PROMPT").unwrap_or_else(|_| "Fix the typo in the README title".into());
@@ -135,11 +248,26 @@ impl Driver {
                 }
             }
         }
-        if matches!(step.as_str(), "palette" | "guide" | "firstrun" | "suggest" | "discover" | "update" | "update-ready" | "installing") || step.starts_with("preview:") || step.starts_with("palette=") {
+        // Popups close when the screen behind them changes, so keep them open until the shot.
+        if matches!(step.as_str(), "picker" | "picker-search") { egui::Popup::open_id(ctx, egui::Id::new("composer-agent")); }
+        if step == "tools-pop" { egui::Popup::open_id(ctx, egui::Id::new("tools-pop")); }
+        if step == "terminal" {
+            // Type once the shell has drawn its prompt.
+            if let Some(cmd) = self.term_cmd.clone() { if Instant::now() > self.since + Duration::from_millis(1500) { ctx.input_mut(|i| i.events.push(egui::Event::Text(format!("{cmd}\r")))); self.term_cmd = None; } }
+        }
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("snapshot-play"))).unwrap_or(false) {
+            if let Some(v) = s.viewer.as_mut() { v.play_current(); }
+        }
+        if matches!(step.as_str(), "palette" | "guide" | "firstrun" | "suggest" | "discover" | "update" | "update-ready" | "installing" | "terminal" | "picker" | "picker-search" | "tools-pop" | "icons" | "logos" | "attach" | "thread-open")
+            || step.starts_with("preview:") || step.starts_with("palette=") || step.starts_with("viewer") {
             let waited = Instant::now() > self.since + Duration::from_secs(25);
             let ready = match step.as_str() {
                 "suggest" => !s.discovering && !s.sug.pending && s.sug.result.is_some(),
                 "discover" => s.discovering,
+                "terminal" => self.term_cmd.is_none() && Instant::now() > self.since + Duration::from_millis(3000),
+                "picker" | "picker-search" | "tools-pop" => Instant::now() > self.since + Duration::from_millis(900) && !s.agents.is_empty(),
+                "attach" => Instant::now() > self.since + Duration::from_millis(3500),
+                _ if step.starts_with("viewer") => Instant::now() > self.since + Duration::from_millis(if step.starts_with("viewer-play") { 2600 } else { 3500 }),
                 _ if step.starts_with("preview:") => s.preview.as_ref().is_some_and(|p| p.1.is_some()) && Instant::now() > self.since + Duration::from_millis(1500),
                 _ => true,
             };
@@ -186,6 +314,7 @@ impl Driver {
     }
 
     fn next(&mut self, settle_ms: u64) {
+        if self.steps.get(self.i).is_some_and(|st| st.starts_with("viewer")) { self.close_viewer = true; }
         self.i += 1;
         self.requested = false;
         self.started = false;

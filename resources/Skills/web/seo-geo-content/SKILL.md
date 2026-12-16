@@ -2,7 +2,7 @@
 name: seo-geo-content
 description: "Use when asked to rank a site on Google or AI search."
 version: 1.0.0
-author: Tensile (for Ansh Kapuriya)
+author: Tensile (for the user)
 metadata:
   tensile:
     tags: [seo, geo, llms-txt, blog, keywords, content]
@@ -60,7 +60,7 @@ Competitor keyword research, original blog rewrites at scale with a validator, G
    question + answer, sources, related posts, end CTA. JSON-LD: BlogPosting (wordCount, keywords,
    articleSection), FAQPage, BreadcrumbList. Keyword-tune titles/meta of core pages and add
    `<meta name="keywords">`.
-   **Blog index = cards** (Ansh wants a "Blog" tab in the desktop navbar opening a page of all blog cards):
+   **Blog index = cards** (a "Blog" tab in the desktop navbar opening a page of all blog cards):
    grid 4/3/2 columns (desktop/tablet/phone; excerpt hidden on phones), each card a real product cutout
    thumbnail on a white tile + topic + read time + title + 3-line excerpt, no borders. Make 320px webp
    thumbnails (~13 KB, PIL `thumbnail` q72) from the client's cutouts and rotate a per-topic pool so cards

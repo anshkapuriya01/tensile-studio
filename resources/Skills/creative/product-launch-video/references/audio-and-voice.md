@@ -2,7 +2,7 @@
 
 ## ElevenLabs (key is `ELEVENLABS_API_KEY` in ~/.tensile/.env)
 
-- Ansh's key is scoped: `/v1/user` and `/v1/voices` return missing_permissions. Use premade voice IDs directly:
+- Keys can be scoped: `/v1/user` and `/v1/voices` return missing_permissions. Use premade voice IDs directly:
   - Brian `nPczCjzI2devNBz1zQrb`: deep, calm US narrator. This one worked well.
   - Adam `pNInz6obpgDQGcFmaJgB`
   - Daniel `onwK4e9ZLuTAKqWW03F9`

@@ -13,9 +13,9 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         ui.horizontal(|ui| {
             w::eyebrow(ui, "Files");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::icon(ui, "✕", 24.0, false).on_hover_text("Hide  ⌘B").clicked() { s.show_explorer = false; }
-                if w::icon(ui, "⟳", 24.0, false).on_hover_text("Reload").clicked() { s.refresh_workspace_info(); }
-                if w::icon(ui, "↗", 24.0, false).on_hover_text("Show in Finder").clicked() { let _ = open::that(&ws); }
+                if crate::icons::button(ui, crate::icons::Ic::PanelRight, 24.0, false).on_hover_text("Hide the files  ⌘B").clicked() { s.show_explorer = false; }
+                if crate::icons::button(ui, crate::icons::Ic::Refresh, 24.0, false).on_hover_text("Reload the files").clicked() { s.refresh_workspace_info(); }
+                if crate::icons::button(ui, crate::icons::Ic::Folder, 24.0, false).on_hover_text("Show the project in Finder").clicked() { let _ = open::that(&ws); }
             });
         });
         ui.add_space(4.0);
@@ -24,6 +24,21 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         w::field(ui, &mut s.explorer_filter, "Filter files", t::ui(11.5), false, ui.available_width() - 20.0);
     });
     w::hairline(ui);
+    // Usage limits of every installed agent CLI, pinned to the bottom of the panel; the file tree scrolls above them.
+    let full = ui.available_rect_before_wrap();
+    let limits_id = egui::Id::new("explorer-limits-h");
+    let limits_h: f32 = ui.data(|d| d.get_temp(limits_id)).unwrap_or(160.0f32).min(full.height() * 0.6);
+    let split = (full.bottom() - limits_h).round();
+    let tree_rect = egui::Rect::from_min_max(full.min, pos2(full.right(), split));
+    let limits_rect = egui::Rect::from_min_max(pos2(full.left(), split), full.max);
+    let mut lim = ui.new_child(egui::UiBuilder::new().max_rect(limits_rect.with_max_y(full.bottom() + 400.0)).layout(egui::Layout::top_down(egui::Align::Min)));
+    lim.set_clip_rect(limits_rect.intersect(ui.clip_rect()));
+    crate::views::quota::sidebar_limits(&mut lim, s);
+    let used = lim.min_rect().height();
+    if (used - limits_h).abs() > 0.5 { ui.data_mut(|d| d.insert_temp(limits_id, used)); ui.ctx().request_discard("explorer limits height"); }
+    let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(tree_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    tui.set_clip_rect(tree_rect.intersect(ui.clip_rect()));
+    let ui = &mut tui;
     egui::ScrollArea::vertical().id_salt("explorer").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 6, right: 6, top: 6, bottom: 10 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -85,9 +100,20 @@ pub fn preview(ui: &mut Ui, s: &mut State) {
                 w::text(ui, rel, t::mono(9.5), TEXT3);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::icon(ui, "✕", 26.0, false).on_hover_text("Close").clicked() { s.preview = None; }
-                if w::icon(ui, "↗", 26.0, false).on_hover_text("Open in the default app").clicked() { let _ = open::that(&path); }
-                if let Some(c) = &content { if w::icon(ui, "⊡", 26.0, false).on_hover_text("Copy").clicked() { ui.ctx().copy_text(c.clone()); } }
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if crate::icons::button(ui, crate::icons::Ic::Close, 26.0, false).on_hover_text("Close  esc").clicked() { s.preview = None; }
+                if crate::icons::labeled(ui, crate::icons::Ic::External, "Open", None).on_hover_text("Open in its default app").clicked() { let _ = open::that(&path); }
+                if let Some(c) = &content {
+                    let cid = egui::Id::new(("preview-copied", &path));
+                    let at: Option<f64> = ui.data(|d| d.get_temp(cid));
+                    let now = ui.input(|i| i.time);
+                    let copied = at.is_some_and(|t| now - t < 1.6);
+                    if copied { ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)); }
+                    if crate::icons::labeled(ui, crate::icons::Ic::Copy, "Copy", copied.then_some("Copied")).on_hover_text("Copy the whole file").clicked() {
+                        ui.ctx().copy_text(c.clone());
+                        ui.data_mut(|d| d.insert_temp(cid, now));
+                    }
+                }
             });
         });
     });

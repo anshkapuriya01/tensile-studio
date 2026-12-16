@@ -7,7 +7,7 @@ platforms: [macos, linux]
 metadata:
   tensile:
     tags: [stickers, illustration, png, transparency, crayon, festival, diwali]
-    related_skills: [branded-greeting-cards, brandkit]
+    related_skills: [brandkit, subject-safe-photo-compositing]
 ---
 
 # Crayon sticker illustrations (transparent PNG)

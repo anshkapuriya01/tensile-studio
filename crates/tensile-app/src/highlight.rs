@@ -124,7 +124,7 @@ fn palette_theme() -> syntect::highlighting::Theme {
             item("entity.other.attribute-name", 0xD8CBA8),
             item("variable.parameter", 0xE4DCCF),
             item("meta.attribute, meta.annotation, punctuation.definition.attribute", 0xB8BEC6),
-            item("entity.name.section, markup.heading", 0xFFE6CB),
+            item("entity.name.section, markup.heading", 0x4C8DFF),
             item("markup.inserted", 0x4ADE80),
             item("markup.deleted", 0xFB2C36),
             item("punctuation", 0x9A9A9A),

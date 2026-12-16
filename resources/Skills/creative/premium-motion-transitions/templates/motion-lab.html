@@ -229,7 +229,7 @@ tabs.forEach((b,i)=>b.onclick=()=>{ if(i===active)return; const dir=i>active?'fo
 const acc=document.getElementById('acc');acc.querySelector('button').onclick=()=>acc.classList.toggle('open');
 
 // ---------- container transform ----------
-const items=[['Aspen Cleaners','linear-gradient(135deg,#d7c6a5,#7a6a4f)'],['Chetna Industries','linear-gradient(135deg,#e0b04b,#6b4a12)'],['Fanout API','linear-gradient(135deg,#7dd3fc,#4338ca)'],['Portfolio','linear-gradient(135deg,#fda4af,#9f1239)']];
+const items=[['Harbor Laundry','linear-gradient(135deg,#d7c6a5,#7a6a4f)'],['Northfield Brass','linear-gradient(135deg,#e0b04b,#6b4a12)'],['Relay API','linear-gradient(135deg,#7dd3fc,#4338ca)'],['Portfolio','linear-gradient(135deg,#fda4af,#9f1239)']];
 const grid=document.getElementById('grid'),detail=document.getElementById('detail'),scrim=document.getElementById('scrim');
 items.forEach(([t,bg],i)=>{const c=document.createElement('button');c.className='card';c.dataset.i=i;
   c.innerHTML=`<div class="img" style="background:${bg}"></div><h3>${t}</h3>`;grid.appendChild(c);});

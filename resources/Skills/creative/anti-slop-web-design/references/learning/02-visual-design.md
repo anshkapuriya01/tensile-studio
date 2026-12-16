@@ -1,6 +1,6 @@
 # 02 — Visual design fundamentals for UI
 
-Notes for Ansh: layout, hierarchy, spacing, colour, contrast, grids, imagery.
+Notes: layout, hierarchy, spacing, colour, contrast, grids, imagery.
 Studied 15 Oct 2026. These come from practitioners' own writing, research groups (NN/g, W3C),
 and design-system docs that explain their reasoning. I skipped listicles and agency blogs.
 Numbers in brackets point to the source list at the end. Lines with no number are my own

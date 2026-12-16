@@ -1,6 +1,6 @@
 # 07 — UX for small local-business websites: what makes people call, book, visit and trust
 
-Compiled 15 October 2026 for Ansh's redesign work (salons, garages, clinics, dentists, physios, landscapers, cleaners, roofers; UK, Ireland, UAE, USA, Canada).
+Compiled 15 October 2026 for local-business redesign work (salons, garages, clinics, dentists, physios, landscapers, cleaners, roofers; UK, Ireland, UAE, USA, Canada).
 
 **How to read this.** Every factual claim has a number in brackets that points to the source list at the end. Lines marked *Practice note* are my own recommendations drawn from the evidence, not findings. Items marked [unverified] are things I believe but did not confirm from a primary source in this session.
 

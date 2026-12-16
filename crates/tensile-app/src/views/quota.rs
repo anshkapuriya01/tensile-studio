@@ -27,8 +27,10 @@ fn tooltip(q: &CliQuota) -> String {
     lines.join("\n")
 }
 
-/// One window: name, percent, reset time, and the bar.
-pub fn bar(ui: &mut Ui, win: &QuotaWindow, height: f32, show_reset: bool) {
+/// One window: name, percent, reset time, and the bar (it grows to its value with a spring). `cli` disambiguates the
+/// spring id: two different CLIs can both report a window called "Weekly", and sharing one spring between them
+/// would make it chase both percentages forever, repainting at full speed even once nothing is really changing.
+pub fn bar(ui: &mut Ui, cli: &str, win: &QuotaWindow, height: f32, show_reset: bool) {
     let pct = win.used_percent.clamp(0.0, 100.0);
     let color = level_color(pct);
     let width = ui.available_width();
@@ -39,8 +41,64 @@ pub fn bar(ui: &mut Ui, win: &QuotaWindow, height: f32, show_reset: bool) {
     if show_reset { if let Some(r) = win.resets_at { p.text(pos2(pr.left() - 8.0, rect.top() + 5.0), Align2::RIGHT_CENTER, reset_label(r), t::mono(8.0), TEXT4); } }
     let track = egui::Rect::from_min_size(pos2(rect.left(), rect.bottom() - height), vec2(width, height));
     p.rect_filled(track, CornerRadius::same((height / 2.0) as u8), RAISED2);
-    let fill = egui::Rect::from_min_size(track.min, vec2((width * pct as f32 / 100.0).max(2.0), height));
-    p.rect_filled(fill, CornerRadius::same((height / 2.0) as u8), color);
+    let grown = crate::anim::spring_from(ui.ctx(), ui.id().with(("quota-bar", cli, &win.name)), 0.0, pct as f32 / 100.0, crate::anim::BOUNCY);
+    let fill = egui::Rect::from_min_size(track.min, vec2((width * grown.clamp(0.0, 1.03)).max(2.0), height));
+    ui.painter().rect_filled(fill, CornerRadius::same((height / 2.0) as u8), color);
+}
+
+/// The installed agent CLIs (one per provider), in picker order.
+pub fn installed_clis(s: &State) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for a in s.available_agents().filter(|a| a.kind == tensile_core::AgentKind::CliAgent && a.provider_id != "custom") {
+        if !out.iter().any(|(id, _)| *id == a.provider_id) { out.push((a.provider_id.clone(), a.family.clone())); }
+    }
+    out
+}
+
+/// Right sidebar: the plan limits of every installed agent CLI, asked of the CLIs each time the app opens.
+pub fn sidebar_limits(ui: &mut Ui, s: &mut State) {
+    let mut clis = installed_clis(s);
+    // Before agent discovery finishes, show the CLIs that reported limits.
+    if clis.is_empty() { clis = s.quotas.iter().map(|q| (q.id.clone(), q.family.clone())).collect(); }
+    egui::Frame::new().fill(SHELL).inner_margin(egui::Margin { left: 14, right: 12, top: 10, bottom: 12 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 7.0;
+        ui.horizontal(|ui| {
+            w::eyebrow(ui, "Usage limits");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if s.quotas_loading { w::thinking_orb(ui, 14.0, w::OrbState::Searching, Some(TEXT2)).on_hover_text("Asking the CLIs…"); }
+                else if crate::icons::button(ui, crate::icons::Ic::Refresh, 22.0, false).on_hover_text("Ask the CLIs for their limits now").clicked() { s.refresh_quotas_live(); }
+                if let Some(t) = s.quotas_live_at.filter(|_| !s.quotas_loading) {
+                    let m = t.elapsed().as_secs() / 60;
+                    w::text(ui, if m == 0 { "just now".to_string() } else { format!("{m} min ago") }, t::mono(8.5), TEXT4);
+                }
+            });
+        });
+        if clis.is_empty() { w::wrap(ui, if s.discovering { "Looking for agent CLIs…" } else { "No agent CLIs installed." }, t::ui(10.5), TEXT4); return; }
+        for (id, family) in clis {
+            let q = s.quotas.iter().find(|q| q.id == id).cloned();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                crate::views::provider_mark(ui.painter(), r, &family);
+                w::text(ui, short_family(&family), t::ui_m(11.0), TEXT);
+                if let Some(p) = q.as_ref().and_then(|q| q.plan.clone()) { w::text(ui, p, t::mono(8.5), TEXT4); }
+                if q.as_ref().is_some_and(|q| q.status.as_deref() == Some("rejected")) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, "limit reached", t::mono_m(8.5), EMBER); });
+                }
+            });
+            match q {
+                Some(q) if !q.windows.is_empty() => {
+                    for win in &q.windows { bar(ui, &id, win, 4.0, true); }
+                    if (chrono::Utc::now() - q.updated_at).num_minutes() > 30 {
+                        w::text(ui, format!("as of {}", bridge::fmt_relative(q.updated_at)), t::mono(8.0), TEXT4);
+                    }
+                }
+                _ => { w::text(ui, if s.quotas_loading { "asking…" } else { "no plan limits reported" }, t::mono(8.5), TEXT4); }
+            }
+            ui.add_space(2.0);
+        }
+    });
 }
 
 /// Status bar: "Claude 5-hour 42%" per CLI (its fullest window), click opens Library > Usage.
@@ -48,7 +106,8 @@ pub fn status_chips(ui: &mut Ui, s: &mut State) {
     let quotas = s.quotas.clone();
     for q in quotas.iter().rev() {
         let Some(win) = q.highest() else { continue };
-        let label = format!("{} {} {:.0}%", short_family(&q.family), win.name.to_lowercase(), win.used_percent);
+        // Short in the bar ("Claude 69%"); the window and reset time are in the tooltip.
+        let label = format!("{} {:.0}%", short_family(&q.family), win.used_percent);
         if w::link(ui, &label, t::mono(9.5), level_color(win.used_percent)).on_hover_text(tooltip(q)).clicked() {
             s.section = Section::Library;
             s.library_tab = LibraryTab::Usage;
@@ -56,27 +115,6 @@ pub fn status_chips(ui: &mut Ui, s: &mut State) {
     }
 }
 
-/// Sidebar footer: each CLI with a thin bar per window.
-pub fn sidebar_strip(ui: &mut Ui, s: &mut State) {
-    if s.quotas.is_empty() { return; }
-    let quotas = s.quotas.clone();
-    let resp = ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        for q in &quotas {
-            ui.horizontal(|ui| {
-                w::text(ui, &q.family, t::mono_m(9.0), TEXT2);
-                if q.status.as_deref() == Some("rejected") { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, "limit reached", t::mono(8.5), EMBER); }); }
-            });
-            for win in &q.windows { bar(ui, win, 3.0, false); }
-            ui.add_space(4.0);
-        }
-    }).response.interact(Sense::click());
-    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-    if resp.on_hover_text("Plan limits reported by the agent CLIs. Open Library > Usage for details.").clicked() {
-        s.section = Section::Library;
-        s.library_tab = LibraryTab::Usage;
-    }
-}
 
 /// Library > Usage: a card per CLI with every window, when it resets and when it was reported.
 pub fn cards(ui: &mut Ui, s: &State) {
@@ -100,7 +138,7 @@ pub fn cards(ui: &mut Ui, s: &State) {
                                 if let Some(p) = &q.plan { w::chip(ui, p, TEXT3, false); }
                                 if q.status.as_deref() == Some("rejected") { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::chip(ui, "limit reached", EMBER, false); }); }
                             });
-                            for win in &q.windows { bar(ui, win, 5.0, true); }
+                            for win in &q.windows { bar(ui, &q.id, win, 5.0, true); }
                             w::text(ui, format!("Reported {}", bridge::fmt_relative(q.updated_at)), t::mono(8.5), TEXT4);
                         });
                     });

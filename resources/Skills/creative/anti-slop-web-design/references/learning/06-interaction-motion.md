@@ -1,6 +1,6 @@
 # 06 — Interaction design & motion: what makes a site feel crafted
 
-Study notes for Ansh (freelance web dev: salons, garages, clinics, landscapers, cleaners in UK / IE / UAE / US / CA). Written October 2026.
+Study notes for freelance web work ( salons, garages, clinics, landscapers, cleaners in UK / IE / UAE / US / CA). Written October 2026.
 
 **How to read these notes.** Every sentence with a number like [4] comes from a source in section 8, which I read in full. Sentences with no number are my own synthesis or opinion, so treat them as a starting point and test them. Sources were chosen by the rule "practitioners and primary docs only": no listicles, no agency SEO posts.
 

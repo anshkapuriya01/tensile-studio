@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 impl AttachmentKind {
-    pub const ALL: [AttachmentKind; 8] = [
-        AttachmentKind::Image, AttachmentKind::Video, AttachmentKind::Pdf, AttachmentKind::Document,
+    pub const ALL: [AttachmentKind; 9] = [
+        AttachmentKind::Image, AttachmentKind::Video, AttachmentKind::Audio, AttachmentKind::Pdf, AttachmentKind::Document,
         AttachmentKind::Spreadsheet, AttachmentKind::Presentation, AttachmentKind::Text, AttachmentKind::Other,
     ];
     pub fn title(self) -> &'static str {
         match self {
             AttachmentKind::Image => "image",
             AttachmentKind::Video => "video",
+            AttachmentKind::Audio => "audio",
             AttachmentKind::Pdf => "PDF",
             AttachmentKind::Document => "document",
             AttachmentKind::Spreadsheet => "spreadsheet",
@@ -34,6 +35,7 @@ pub fn kind_for_extension(ext: &str) -> AttachmentKind {
     match ext {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tiff" | "tif" | "bmp" => Image,
         "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" => Video,
+        e if AUDIO_EXTENSIONS.contains(&e) => Audio,
         "pdf" => Pdf,
         "doc" | "docx" | "rtf" | "odt" | "pages" => Document,
         "xls" | "xlsx" | "csv" | "tsv" | "numbers" | "ods" => Spreadsheet,
@@ -54,9 +56,13 @@ pub const TEXT_EXTENSIONS: &[&str] = &[
     "gradle", "cmake", "mk", "dockerfile", "vim",
 ];
 
+/// Audio formats (played in the app, transcribed for agents).
+pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf", "wma", "amr"];
+
 /// Every extension Tensile accepts as an attachment (picker, drag and drop, paste).
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "avi",
+    "mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "aiff", "aif", "caf", "wma", "amr",
     "pdf", "doc", "docx", "rtf", "odt", "pages", "epub", "xls", "xlsx", "csv", "tsv", "numbers", "ods", "ppt", "pptx", "key", "odp",
     "txt", "md", "markdown", "json", "jsonl", "ndjson", "yaml", "yml", "xml", "html", "htm", "log", "rst", "adoc", "tex", "bib", "org",
     "ipynb", "svg", "ics", "vtt", "srt", "diff", "patch", "toml", "ini", "cfg", "conf", "properties", "plist", "sql", "graphql", "gql",
@@ -124,7 +130,7 @@ pub fn check(p: &Path) -> Result<(), String> {
         return Ok(());
     }
     if !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
-        return Err(format!("{name}: .{ext} files aren't supported. Attach images, videos, PDFs, documents, spreadsheets, presentations, text or code."));
+        return Err(format!("{name}: .{ext} files aren't supported. Attach images, videos, audio, PDFs, documents, spreadsheets, presentations, text or code."));
     }
     if !ZIP_DOCUMENTS.contains(&ext.as_str()) && looks_like_archive(&head) {
         return Err(format!("{name}: this is a compressed archive with a .{ext} name, so it can't be attached."));
@@ -162,6 +168,7 @@ pub fn stage(files: &[PathBuf], ws: &Path) -> anyhow::Result<Vec<Attachment>> {
         if dst.exists() { anyhow::bail!("{} already exists", dst.display()); }
         if src.is_dir() { copy_dir(src, &dst)?; } else { std::fs::copy(src, &dst)?; }
         if let Some(md) = crate::markdown::cached(src) { let _ = std::fs::copy(md, markdown_path(&dst.to_string_lossy())); }
+        if let Some(t) = crate::transcribe::cached_file(src) { let _ = std::fs::copy(t, crate::transcribe::transcript_path(&dst)); }
         let size = std::fs::metadata(&dst).map(|m| m.len() as i64).unwrap_or(0);
         out.push(Attachment { name, path: dst.to_string_lossy().into_owned(), kind: kind(src), bytes: size });
     }
@@ -190,10 +197,14 @@ pub fn agent_tools(atts: &[Attachment]) -> Vec<String> {
     if atts.is_empty() { return vec![]; }
     let mut t: Vec<String> = vec!["Read".into(), "Bash(mkdir:*)".into(), "Bash(ls:*)".into()];
     let has = |k: AttachmentKind| atts.iter().any(|a| a.kind == k);
-    if has(AttachmentKind::Video) {
+    if has(AttachmentKind::Video) || has(AttachmentKind::Audio) {
         t.push("Bash(ffmpeg:*)".into());
         t.push("Bash(ffprobe:*)".into());
         t.push(format!("Bash({}:*)", crate::shell::which("ffmpeg").unwrap_or_else(|| "ffmpeg".into())));
+    }
+    if has(AttachmentKind::Audio) {
+        t.push("Bash(afinfo:*)".into());
+        for w in crate::transcribe::LOCAL_TOOLS { t.push(format!("Bash({w}:*)")); }
     }
     if has(AttachmentKind::Document) { t.push("Bash(textutil:*)".into()); }
     if has(AttachmentKind::Pdf) { t.push("Bash(pdftotext:*)".into()); }
@@ -204,13 +215,16 @@ pub fn agent_tools(atts: &[Attachment]) -> Vec<String> {
     t
 }
 
-/// Video length in seconds, read with ffprobe.
+/// Video or audio length in seconds: ffprobe, else macOS `afinfo` (audio files only).
 pub fn duration(path: &str) -> Option<f64> {
-    let probe = crate::shell::which("ffprobe")?;
-    let out = Command::new(probe)
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path])
-        .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    if let Some(probe) = crate::shell::which("ffprobe") {
+        let out = Command::new(probe)
+            .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path])
+            .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        if let Ok(d) = String::from_utf8_lossy(&out.stdout).trim().parse::<f64>() { return Some(d); }
+    }
+    let info = run_stdout("/usr/bin/afinfo", &[path])?;
+    info.lines().find_map(|l| l.trim().strip_prefix("estimated duration:").and_then(|v| v.trim().trim_end_matches("sec").trim().parse().ok()))
 }
 
 fn q(s: &str) -> String { format!("\"{}\"", s.replace('"', "\\\"")) }
@@ -258,6 +272,18 @@ pub fn prompt_section(atts: &[Attachment], can_run_commands: bool, ws: &Path) ->
                     "- {path} (video{dur}): you can't watch video directly, so extract 2 frames per second with ffmpeg and look at every frame in order:\n  mkdir -p {} && {ffmpeg} -hide_banner -loglevel error -i {} -vf fps=2 -q:v 3 {}\n  Frame N is at (N-1)/2 seconds. Describe what happens over time before acting on it.\n",
                     q(&frames), q(&path), q(&format!("{frames}/frame_%04d.jpg"))
                 );
+                if crate::transcribe::cached(Path::new(&a.path)).is_some() {
+                    s += &format!("  What is said in it is transcribed in {}.\n", rel(&crate::transcribe::transcript_path(Path::new(&a.path)).to_string_lossy()));
+                }
+            }
+            (Audio, true) => {
+                let dur = duration(&a.path).map(|d| format!(", {d:.1} s")).unwrap_or_default();
+                match crate::transcribe::cached(Path::new(&a.path)) {
+                    Some(_) => s += &format!("- {path} (audio{dur}): you can't listen to audio, so Tensile transcribed it: read {} (the transcript). Open the audio only for what the words don't tell you (use `ffprobe` for format details).\n",
+                                             rel(&crate::transcribe::transcript_path(Path::new(&a.path)).to_string_lossy())),
+                    None => s += &format!("- {path} (audio{dur}): you can't listen to audio directly. Transcribe it first with a speech-to-text tool you have ({}, or the OpenAI or Groq transcription API when OPENAI_API_KEY or GROQ_API_KEY is set), save the text next to it as {} and work from the transcript. `ffprobe` tells you the format and length.\n",
+                                          crate::transcribe::LOCAL_TOOLS.join(", "), q(&format!("{path}.transcript.txt"))),
+                }
             }
             (Pdf, true) => s += &format!("- {path} (PDF): read it (your file reader opens PDFs; otherwise `pdftotext` or Python).\n"),
             (Document, true) => s += &format!("- {path} (document): convert to text with `textutil -convert txt -stdout {}` and read it.\n", q(&path)),
@@ -265,7 +291,14 @@ pub fn prompt_section(atts: &[Attachment], can_run_commands: bool, ws: &Path) ->
             (Presentation, true) => s += &format!("- {path} (presentation): extract the text of every slide, e.g. with python-pptx or `unzip -p {} 'ppt/slides/slide*.xml'`.\n", q(&path)),
             (_, true) => s += &format!("- {path} ({}): read it.\n", a.kind.title()),
             (Image, false) => s += &format!("- {} (image): included with this message.\n", a.name),
-            (Video, false) => s += &format!("- {} (video): Tensile extracted frames at 2 per second with ffmpeg (videos over 30 s are sampled evenly down to 60 frames); they are included with this message in order. Describe what happens over time before acting on it.\n", a.name),
+            (Audio, false) => match crate::transcribe::cached(Path::new(&a.path)) {
+                Some(t) => s += &format!("- {} (audio), its transcript:\n<attachment name=\"{}\">\n{}\n</attachment>\n", a.name, a.name, cut_chars(&t, 30_000)),
+                None => s += &format!("- {} (audio): Tensile could not transcribe it (no speech-to-text tool or key). Say so if the request depends on what it says.\n", a.name),
+            },
+            (Video, false) => {
+                s += &format!("- {} (video): Tensile extracted frames at 2 per second with ffmpeg (videos over 30 s are sampled evenly down to 60 frames); they are included with this message in order. Describe what happens over time before acting on it.\n", a.name);
+                if let Some(t) = crate::transcribe::cached(Path::new(&a.path)) { s += &format!("  What is said in it:\n<transcript name=\"{}\">\n{}\n</transcript>\n", a.name, cut_chars(&t, 20_000)); }
+            }
             (_, false) => match extract_text(a, 30_000).filter(|t| !t.is_empty()) {
                 Some(text) => s += &format!("- {} ({}), its text:\n<attachment name=\"{}\">\n{text}\n</attachment>\n", a.name, a.kind.title(), a.name),
                 None => s += &format!("- {} ({}): Tensile could not read text from it.\n", a.name, a.kind.title()),
@@ -273,6 +306,11 @@ pub fn prompt_section(atts: &[Attachment], can_run_commands: bool, ws: &Path) ->
         }
     }
     s
+}
+
+fn cut_chars(t: &str, limit: usize) -> String {
+    if t.chars().count() <= limit { return t.to_string(); }
+    format!("{}\n[… cut at {limit} characters]", t.chars().take(limit).collect::<String>())
 }
 
 // MARK: Text for chat models
@@ -585,6 +623,29 @@ mod tests {
         std::fs::write(&tmp, &parts[6].data).unwrap();
         assert_eq!(pixel_size(&tmp), Some((1568, 784)));
         assert!(prompt_section(&staged, false, &ws).contains("2 per second"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn audio_is_accepted_and_its_transcript_reaches_the_prompt() {
+        assert_eq!(kind(Path::new("a/talk.MP3")), AttachmentKind::Audio);
+        assert_eq!(kind_for_extension("m4a"), AttachmentKind::Audio);
+        let root = crate::paths::testenv::tmp("att-audio");
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let mp3 = root.join("talk.mp3");
+        std::fs::write(&mp3, b"ID3\x04\x00\x00\x00\x00\x00\x00not really audio").unwrap();
+        assert!(check(&mp3).is_ok(), "mp3 is attachable");
+        let staged = stage(&[mp3], &ws).unwrap();
+        assert_eq!(staged[0].kind, AttachmentKind::Audio);
+        let cli = prompt_section(&staged, true, &ws);
+        assert!(cli.contains("(audio") && cli.contains("Transcribe it first"), "{cli}");
+        std::fs::write(crate::transcribe::transcript_path(Path::new(&staged[0].path)), "hello from the recording").unwrap();
+        let cli = prompt_section(&staged, true, &ws);
+        assert!(cli.contains("Tensile transcribed it") && cli.contains("talk.mp3.transcript.txt"), "{cli}");
+        let chat = prompt_section(&staged, false, &ws);
+        assert!(chat.contains("hello from the recording"), "{chat}");
+        assert!(agent_tools(&staged).iter().any(|t| t == "Bash(ffmpeg:*)"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

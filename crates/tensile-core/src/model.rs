@@ -304,7 +304,7 @@ pub struct RawLine {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AttachmentKind { Image, Video, Pdf, Document, Spreadsheet, Presentation, Text, Other }
+pub enum AttachmentKind { Image, Video, Audio, Pdf, Document, Spreadsheet, Presentation, Text, Other }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {

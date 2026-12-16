@@ -1,6 +1,6 @@
 # 05 — Creativity and idea generation: how designers find a concept
 
-Notes for Tensile and Ansh: every local-business site should have a real idea behind it, not a nice template. Sources are designers' own essays, lectures, interviews and makers' case studies (bracketed numbers point to the sources list). The section 5 worked examples and anything marked "our rule" are our own applications, not claims from the sources. Before any client project, run section 5 and check the result against section 6.
+Notes: every local-business site should have a real idea behind it, not a nice template. Sources are designers' own essays, lectures, interviews and makers' case studies (bracketed numbers point to the sources list). The section 5 worked examples and anything marked "our rule" are our own applications, not claims from the sources. Before any client project, run section 5 and check the result against section 6.
 
 ---
 

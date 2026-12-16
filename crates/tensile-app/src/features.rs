@@ -106,6 +106,25 @@ impl State {
         self.bg.blocking(|| g("usage::quotas", tc::usage::quotas), |s, r| { s.quotas_loading = false; if let Some(Some(q)) = r { s.quotas = q; } });
     }
 
+    /// Asks every installed agent CLI for its plan limits now (Claude Code's usage endpoint, `codex app-server`,
+    /// `grok usage`): at launch, when the app comes back to the front after a while, and from Refresh.
+    pub fn refresh_quotas_live(&mut self) {
+        if self.quotas_loading { return; }
+        self.quotas_loading = true;
+        self.quotas_live_at = Some(std::time::Instant::now());
+        self.bg.blocking(|| g("usage::refresh_live", tc::usage::refresh_live), |s, r| {
+            s.quotas_loading = false;
+            s.quotas_live_at = Some(std::time::Instant::now());
+            if let Some(Some(q)) = r { s.quotas = q; }
+        });
+    }
+
+    /// Called every frame: refreshes the limits when the window gains focus and the last ask is over 5 minutes old.
+    pub fn quotas_on_focus(&mut self, focused: bool) {
+        if focused && !self.was_focused && self.quotas_live_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) { self.refresh_quotas_live(); }
+        self.was_focused = focused;
+    }
+
     // MARK: suggested agent
 
     /// Called every frame the composer is visible: after ~300 ms without typing, computes the suggestion for the

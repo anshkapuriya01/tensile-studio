@@ -2,3 +2,6 @@ target/
 dist/
 __pycache__/
 *.pyc
+.DS_Store
+target-*/
+grok-report.md

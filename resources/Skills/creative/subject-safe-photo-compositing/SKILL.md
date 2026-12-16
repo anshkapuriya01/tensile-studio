@@ -8,7 +8,7 @@ platforms: [macos, linux]
 metadata:
   tensile:
     tags: [photo, compositing, retouching, poster, preserve-subject, pil, image-generation, client]
-    related_skills: [branded-greeting-cards, anti-slop-web-design]
+    related_skills: [crayon-sticker-illustrations, anti-slop-web-design]
 ---
 
 # Subject-safe photo compositing

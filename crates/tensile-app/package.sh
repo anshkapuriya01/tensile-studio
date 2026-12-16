@@ -3,11 +3,12 @@
 #
 #   crates/tensile-app/package.sh [--no-build]
 #
-# Output: dist/release/Tensile-Studio-<version>-macos-<arch>.dmg
+# Output: dist/release/Tensile-Studio-<version>-macos-universal.dmg (Apple Silicon + Intel; arm64/x86_64 when
+# bundle.sh was told to build one slice with TENSILE_ARCHS)
 #
-# Signing and notarization (optional; without them the image is unsigned and only good for testing):
-#   TENSILE_SIGN_IDENTITY   "Developer ID Application: Name (TEAMID)"  signs the app (bundle.sh) and the image
-#   TENSILE_NOTARY_PROFILE  a notarytool keychain profile. The image is then notarized and the ticket stapled.
+# Signing and notarization:
+#   TENSILE_SIGN_IDENTITY   signs the image; defaults to this Mac's "Developer ID Application" certificate
+#   TENSILE_NOTARY_PROFILE  a notarytool keychain profile (e.g. "tensile"). The image is then notarized and stapled.
 set -euo pipefail
 unset NODE_ENV || true
 
@@ -23,13 +24,19 @@ for a in "$@"; do
 done
 
 [ "$BUILD" = 1 ] && "$ROOT/crates/tensile-app/bundle.sh"
+# Sign the image with the same Developer ID bundle.sh found, unless one was given.
+if [ -z "${TENSILE_SIGN_IDENTITY:-}" ]; then
+  TENSILE_SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)"
+fi
 APP="$ROOT/dist/Tensile Studio.app"
 [ -d "$APP" ] || { echo "No app at $APP. Run without --no-build." >&2; exit 1; }
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-ARCH="$(uname -m)"
-case "$ARCH" in
-  arm64|x86_64) ;;
-  *) echo "Unexpected architecture: $ARCH" >&2; exit 1 ;;
+# "universal" when the app holds both Apple Silicon and Intel code (bundle.sh's default), else the one slice it has.
+case "$(lipo -archs "$APP/Contents/MacOS/tensile-studio")" in
+  *arm64*x86_64*|*x86_64*arm64*) ARCH=universal ;;
+  arm64) ARCH=arm64 ;;
+  x86_64) ARCH=x86_64 ;;
+  *) echo "Unexpected architectures: $(lipo -archs "$APP/Contents/MacOS/tensile-studio")" >&2; exit 1 ;;
 esac
 
 # A mounted copy of this volume name blocks the new image.

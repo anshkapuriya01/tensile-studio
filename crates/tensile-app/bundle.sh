@@ -21,14 +21,24 @@ case "$TARGET" in /*) ;; *) TARGET="$ROOT/$TARGET" ;; esac
 APP="$ROOT/dist/Tensile Studio.app"
 VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
 
-echo "==> cargo build --release -p tensile-app -p tensilectl"
-cargo build --release -p tensile-app -p tensilectl
+# Universal binaries (Apple Silicon + Intel), one app for every Mac. TENSILE_ARCHS="aarch64" builds only one slice
+# (faster local builds); the release scripts always use the default.
+ARCHS="${TENSILE_ARCHS:-aarch64 x86_64}"
+for a in $ARCHS; do
+  echo "==> cargo build --release --target $a-apple-darwin -p tensile-app -p tensilectl"
+  rustup target list --installed 2>/dev/null | grep -qx "$a-apple-darwin" || rustup target add "$a-apple-darwin"
+  cargo build --release --target "$a-apple-darwin" -p tensile-app -p tensilectl
+done
 
 echo "==> assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$TARGET/release/tensile-studio" "$APP/Contents/MacOS/tensile-studio"
-cp "$TARGET/release/tensilectl" "$APP/Contents/MacOS/tensilectl"
+for bin in tensile-studio tensilectl; do
+  SLICES=()
+  for a in $ARCHS; do SLICES+=("$TARGET/$a-apple-darwin/release/$bin"); done
+  lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/$bin"
+  echo "    $bin: $(lipo -archs "$APP/Contents/MacOS/$bin")"
+done
 cp "$ROOT/resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # Copy resources without macOS metadata or caches.
 rsync -a --delete --exclude '.DS_Store' --exclude '__pycache__' "$ROOT/resources/" "$APP/Contents/Resources/resources/"
@@ -52,6 +62,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <!-- A minimized/occluded window still answers Tensile Cloud (the iPhone) via a background relay task, so App Nap
+       must never throttle it, and macOS must never quit it for being idle in the background. -->
+  <key>NSAppSleepDisabled</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSAppleEventsUsageDescription</key><string>Tensile Studio opens Terminal to sign in to agent CLIs.</string>
 </dict>
 </plist>
@@ -59,9 +73,21 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 ENTITLEMENTS="$ROOT/crates/tensile-app/entitlements.plist"
+# Always sign with the same certificate when this Mac has one. macOS Keychain trusts the app by its signing identity: an
+# ad-hoc signature is new on every build, so after each update the app couldn't read its saved Tensile Cloud login and
+# API keys without asking for the Mac password (and cancelling that looked like being signed out). Developer ID first,
+# then Apple Development; ad-hoc only on a Mac with neither. TENSILE_SIGN_IDENTITY=- forces ad-hoc.
+if [ -z "${TENSILE_SIGN_IDENTITY:-}" ]; then
+  IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  TENSILE_SIGN_IDENTITY="$(printf '%s\n' "$IDS" | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)"
+  [ -z "$TENSILE_SIGN_IDENTITY" ] && TENSILE_SIGN_IDENTITY="$(printf '%s\n' "$IDS" | sed -n 's/.*\([0-9A-F]\{40\}\) "Apple Development:.*/\1/p' | head -1)"
+fi
+[ "${TENSILE_SIGN_IDENTITY:-}" = "-" ] && TENSILE_SIGN_IDENTITY=""
 if [ -n "${TENSILE_SIGN_IDENTITY:-}" ]; then
   echo "==> codesign with $TENSILE_SIGN_IDENTITY (hardened runtime, timestamp)"
   SIGN=(codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$TENSILE_SIGN_IDENTITY")
+  # Apple's timestamp service is only needed (and only always reachable) for notarized Developer ID builds.
+  security find-identity -v -p codesigning | grep "$TENSILE_SIGN_IDENTITY" | grep -q "Developer ID" || SIGN=(codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign "$TENSILE_SIGN_IDENTITY")
 else
   echo "==> ad-hoc codesign (set TENSILE_SIGN_IDENTITY to sign with your Developer ID)"
   SIGN=(codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign -)

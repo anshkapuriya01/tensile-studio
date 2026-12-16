@@ -16,7 +16,7 @@ metadata:
 
 Use for keyword-backed search over an external API or index (GitHub search, web search fan-out, product catalogs) where users type plain sentences, and the complaint is "X returns something unrelated", "it drops my keywords" or "results are bad". The fix is usually query understanding plus local re-ranking. Use it alongside `systematic-debugging` (its quality-loop harness is step 1 here).
 
-Ansh's search products: `~/code-search` (GitHub repo search for agents, Cloudflare Worker) and `~/web-search` (Fanout). Project specifics are in `references/code-search-project.md`.
+Keep each search product's specifics (layout, commands, generated pages, tests, deploy) in its own `references/<project>.md`.
 
 ## Procedure
 
@@ -50,4 +50,3 @@ Ansh's search products: `~/code-search` (GitHub repo search for agents, Cloudfla
 
 ## References
 
-- `references/code-search-project.md`: layout, commands, generated pages, test/e2e and deploy notes for `~/code-search`.

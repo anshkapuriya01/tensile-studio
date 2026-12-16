@@ -271,6 +271,23 @@ pub struct State {
     pub cloud: crate::cloud::CloudState,
     /// When a clipboard paste was last turned into attachments (so the key release doesn't attach it twice).
     pub paste_handled: Option<Instant>,
+    /// The terminal drawer under the open screen (⌘J), and whether it should take keyboard focus this frame.
+    pub terminal: crate::terminal::TerminalPanel,
+    pub show_terminal: bool,
+    pub terminal_focus: bool,
+    /// Runs of projects other than the open one (keyed by canonical path): chats the iPhone works on while the Mac
+    /// shows something else, and live runs of a project the Mac switched away from. Loaded from disk on demand.
+    pub away: HashMap<PathBuf, Vec<Run>>,
+    /// The attachment viewer (photos, video, audio, PDFs, documents) when one is open.
+    pub viewer: Option<crate::views::viewer::Viewer>,
+    /// Plan limits were asked of the CLIs themselves since launch (Claude Code, Codex, Grok Build).
+    pub quotas_live_at: Option<Instant>,
+    /// Usage chart range in Library > Usage, and the ledger entries it draws from (last ~13 months).
+    pub usage_range: tc::usage::Granularity,
+    pub usage_entries: Option<Vec<tc::usage::UsageEntry>>,
+    /// Settings page shown (index into settings::PAGES).
+    pub settings_page: usize,
+    pub was_focused: bool,
 }
 
 impl State {
@@ -298,6 +315,9 @@ impl State {
             ov: Default::default(), pr: Default::default(), sug: Default::default(), quotas: vec![], quotas_loading: false, preview_meta: None,
             assessments: None, assessing: false,
             rename: None, pending_after_compact: HashMap::new(), keep_full: HashSet::new(), upd: Default::default(), cloud: Default::default(), paste_handled: None,
+            terminal: crate::terminal::TerminalPanel::new(), show_terminal: false, terminal_focus: false,
+            away: HashMap::new(), viewer: None, quotas_live_at: None,
+            usage_range: tc::usage::Granularity::Days, usage_entries: None, settings_page: 0, was_focused: true,
         };
         s.ov.first_run = !s.settings.first_run_done;
         // Seed ~/.tensile and load skills off the UI thread.
@@ -317,6 +337,8 @@ impl State {
         s.cloud_init();
         s.start_permission_poller();
         s.start_quota_poller();
+        // Ask the CLIs for their limits every time the app opens.
+        s.refresh_quotas_live();
         s.check_github();
         s.schedule_update_checks();
         s
@@ -352,6 +374,7 @@ impl State {
 
     pub fn shutdown(&mut self) {
         self.install_update_on_quit();
+        self.terminal.shutdown();
         for (_, c) in self.cancels.drain() { let _ = c.send(()); }
         for d in self.dev.values_mut() { if let Some(s) = d.stop.take() { let _ = s.send(()); } }
         let _ = g("permissions::app_stopped", tc::permissions::app_stopped);
@@ -362,8 +385,17 @@ impl State {
     pub fn runs_version(&self) -> u64 { self.runs_version }
 
     fn replace_run(&mut self, id: &str, run: Run) {
-        if let Some(r) = self.runs.iter_mut().find(|r| r.id == id) { *r = run; self.bump(); }
+        if let Some(r) = self.runs.iter_mut().find(|r| r.id == id) { *r = run; self.bump(); return; }
+        for list in self.away.values_mut() { if let Some(r) = list.iter_mut().find(|r| r.id == id) { *r = run; self.bump(); return; } }
     }
+
+    /// Whether `ws` is the project open on the Mac.
+    pub fn is_open(&self, ws: &Path) -> bool {
+        self.workspace.as_deref().is_some_and(|w| w == ws || matches!((w.canonicalize(), ws.canonicalize()), (Ok(a), Ok(b)) if a == b))
+    }
+
+    /// Every run this app holds: the open project's, then other projects' (`away`).
+    pub fn all_runs(&self) -> impl Iterator<Item = &Run> { self.runs.iter().chain(self.away.values().flatten()) }
 
     // MARK: toasts
 
@@ -389,6 +421,11 @@ impl State {
     pub fn open_workspace(&mut self, dir: PathBuf) {
         let dir = dir.canonicalize().unwrap_or(dir);
         let path = dir.to_string_lossy().to_string();
+        // Live runs of the project being left keep going (and stay reachable from the iPhone) under `away`.
+        if let Some(old) = self.workspace.clone().filter(|o| *o != dir) {
+            if self.runs.iter().any(|r| r.status.is_active()) { let runs = std::mem::take(&mut self.runs); self.away.insert(old, runs); }
+        }
+        let taken = self.away.remove(&dir).unwrap_or_default();
         self.workspace = Some(dir.clone());
         self.preview = None;
         let mut recents: Vec<String> = self.settings.recent_workspaces.iter().filter(|p| **p != path).cloned().collect();
@@ -396,6 +433,8 @@ impl State {
         recents.truncate(12);
         self.settings.recent_workspaces = recents;
         self.runs.clear();
+        // Runs the iPhone started in this project while it was not open: the live ones come along now.
+        self.runs.extend(taken.into_iter().filter(|r| r.status.is_active()));
         self.bump();
         self.selected_thread = None;
         self.selected_run = None;
@@ -458,6 +497,11 @@ impl State {
     }
 
     pub fn open_preview(&mut self, p: PathBuf) {
+        // Pictures, video, audio, PDFs and office files open in the viewer; text and code in the side preview.
+        if !matches!(tc::attachments::kind(&p), AttachmentKind::Text | AttachmentKind::Other) && p.is_file() {
+            self.viewer = Some(crate::views::viewer::Viewer::new(vec![p], 0));
+            return;
+        }
         self.preview = Some((p.clone(), None));
         self.preview_meta = None;
         self.bg.blocking({ let p = p.clone(); move || {
@@ -538,9 +582,24 @@ impl State {
     }
 
     pub fn thread(&mut self, id: Option<&str>) -> Option<ThreadInfo> { let id = id?; self.threads().into_iter().find(|t| t.id == id) }
-    pub fn live_runs(&self) -> usize { self.runs.iter().filter(|r| r.status.is_active()).count() }
+    /// Live runs in every project (the open one and `away`).
+    pub fn live_runs(&self) -> usize { self.all_runs().filter(|r| r.status.is_active()).count() }
     pub fn live_thread_count(&self) -> usize {
-        self.runs.iter().filter(|r| r.kind == RunKind::Task && r.status.is_active()).map(|r| r.thread().to_string()).collect::<HashSet<_>>().len()
+        self.all_runs().filter(|r| r.kind == RunKind::Task && r.status.is_active()).map(|r| r.thread().to_string()).collect::<HashSet<_>>().len()
+    }
+
+    /// A chat's turns (oldest first) and whether one is running, in the open project or one in `away`.
+    fn thread_runs(&mut self, ws: &Path, thread_id: &str) -> Option<(Vec<Run>, bool)> {
+        if self.is_open(ws) {
+            let t = self.thread(Some(thread_id))?;
+            return Some((t.runs.iter().map(|i| self.runs[*i].clone()).collect(), t.live));
+        }
+        let key = ws.canonicalize().unwrap_or_else(|_| ws.to_path_buf());
+        let mut rs: Vec<Run> = self.away.get(&key)?.iter().filter(|r| r.kind == RunKind::Task && r.thread() == thread_id).cloned().collect();
+        if rs.is_empty() { return None; }
+        rs.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+        let live = rs.iter().any(|r| r.status.is_active());
+        Some((rs, live))
     }
 
     fn room_for_another_thread(&mut self) -> bool {
@@ -576,13 +635,18 @@ impl State {
         }
         for e in refused.iter().take(3) { self.toast(e.clone(), true); }
         if refused.len() > 3 { self.toast(format!("{} more files were refused.", refused.len() - 3), true); }
+        // Speech in audio (and in videos) is transcribed in the background when a speech-to-text tool or key exists.
+        let sound: Vec<PathBuf> = added.iter().filter(|f| matches!(tc::attachments::kind(f), AttachmentKind::Audio | AttachmentKind::Video)).cloned().collect();
+        if !sound.is_empty() && tc::transcribe::engine().is_some() {
+            self.bg.blocking(move || { for f in sound { let _ = tc::transcribe::transcribe_cached(&f); } }, |_, _| {});
+        }
         let docs: Vec<PathBuf> = added.into_iter().filter(|f| tc::markdown::convertible(f)).collect();
         if !docs.is_empty() && tc::markdown::installed() {
             self.bg.blocking(move || { for d in docs { let _ = tc::markdown::convert_cached(&d); } }, |_, _| {});
         }
     }
     pub fn pick_attachments(&mut self) {
-        if let Some(files) = rfd::FileDialog::new().set_title("Photos, videos, PDFs, documents, spreadsheets, presentations, text or code")
+        if let Some(files) = rfd::FileDialog::new().set_title("Photos, videos, audio, PDFs, documents, spreadsheets, presentations, text or code")
             .add_filter("Supported files", tc::attachments::ALLOWED_EXTENSIONS).pick_files() { self.add_attachments(files); }
     }
 
@@ -611,15 +675,29 @@ impl State {
             self.start_dev_server();
             return;
         }
-        let picked = self.agent(self.actor_id.as_deref()).filter(|a| a.available).cloned();
-        let agent = picked.or_else(|| self.suggested_for(&goal).and_then(|sg| self.agent(Some(&sg.agent_id)).cloned())).or_else(|| self.actor().cloned());
-        let Some(agent) = agent else { self.toast("No agent is available. Install one in Library.", true); return };
+        let Some(agent) = self.agent_for(self.actor_id.clone(), &goal) else { self.toast("No agent is available. Install one in Library.", true); return };
         if !self.room_for_another_thread() { return; }
         let Some(atts) = self.stage_attachments(&ws) else { return };
+        if let Some(id) = self.launch_direct(ws, goal, agent, atts) {
+            self.composer.clear();
+            self.actor_id = None;
+            self.selected_thread = Some(id);
+        }
+    }
+
+    /// The picked agent if it is available, else the one suggested for `goal`, else the default.
+    fn agent_for(&self, picked: Option<String>, goal: &str) -> Option<AgentDescriptor> {
+        self.agent(picked.as_deref()).filter(|a| a.available).cloned()
+            .or_else(|| self.suggested_for(goal).and_then(|sg| self.agent(Some(&sg.agent_id)).cloned()))
+            .or_else(|| self.actor().cloned())
+    }
+
+    /// Starts a new chat in `ws` with `goal` exactly as typed; returns the run (and thread) id.
+    fn launch_direct(&mut self, ws: PathBuf, goal: String, agent: AgentDescriptor, atts: Vec<Attachment>) -> Option<String> {
         let Some((ctx, used)) = g("prompts::context_for", || tc::prompts::context_for(&goal, &agent, &ws, atts.clone(), &self.settings, &self.skills)) else {
-            self.toast("The engine can't build prompts yet (tensile-core prompts::context_for).", true); return
+            self.toast("The engine can't build prompts yet (tensile-core prompts::context_for).", true); return None
         };
-        let Some(p) = g("prompts::direct", || tc::prompts::direct(&goal, &ctx)) else { self.toast("The engine can't build prompts yet (tensile-core prompts::direct).", true); return };
+        let Some(p) = g("prompts::direct", || tc::prompts::direct(&goal, &ctx)) else { self.toast("The engine can't build prompts yet (tensile-core prompts::direct).", true); return None };
         let optional = if ctx.rust_anything { [tc::rust_anything::TOOL_NAME.to_string()].into() } else { BTreeSet::new() };
         let launch = Launch {
             kind: RunKind::Task, title: bridge::run_title(&goal), user_prompt: goal.clone(), system: Some(p.system), prompt: p.prompt, agent: agent.clone(),
@@ -627,24 +705,35 @@ impl State {
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
             use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::Root, compaction: None,
         };
-        if let Some(id) = self.launch(launch) {
-            self.composer.clear();
-            self.actor_id = None;
-            self.selected_thread = Some(id);
-        }
+        self.launch(launch)
+    }
+
+    /// A new chat from the iPhone (Tensile Cloud) in any project, open on the Mac or not. Leaves the Mac's screen,
+    /// open project, composer and attachments as they are. Returns the new run id, or why it couldn't start.
+    pub fn start_remote(&mut self, ws: &Path, goal: String, agent_id: Option<String>) -> Result<String, String> {
+        let ws = ws.canonicalize().unwrap_or_else(|_| ws.to_path_buf());
+        let agent = self.agent_for(agent_id, &goal).ok_or("No agent is available on the Mac.")?;
+        let n = self.live_thread_count();
+        if n >= self.settings.concurrency.max(1) as usize { return Err(format!("{n} chats are already running on the Mac. Wait for one, or raise the limit in Settings.")); }
+        self.launch_direct(ws, goal, agent, vec![]).ok_or_else(|| "Tensile Studio couldn't start that run. Check the Mac for a message.".into())
     }
 
     /// Continues a thread with the user's own words (follow-up, correction or answer). `/compact` compacts the thread
     /// instead. When the thread's context is past the threshold it is compacted first and the message is sent right
     /// after (T3 Code's "Compact" chip; `keep_full` sends this one message with the full history instead).
     pub fn send_follow_up(&mut self, thread_id: &str, kind: FollowUpKind, message: &str, agent_id: Option<String>) -> bool {
+        let Some(ws) = self.workspace.clone() else { return false };
+        self.send_follow_up_in(&ws, thread_id, kind, message, agent_id)
+    }
+
+    /// `send_follow_up` for a chat in `ws`, which may be a project that isn't open on the Mac (the iPhone's chats).
+    pub fn send_follow_up_in(&mut self, ws: &Path, thread_id: &str, kind: FollowUpKind, message: &str, agent_id: Option<String>) -> bool {
         let text = message.trim().to_string();
         if text.is_empty() { self.toast("Type your message first.", true); return false; }
-        if text.eq_ignore_ascii_case(tc::compaction::COMMAND) { return self.compact_thread(thread_id, agent_id); }
-        let Some(ws) = self.workspace.clone() else { return false };
-        let Some(t) = self.thread(Some(thread_id)) else { return false };
-        if t.live { self.toast("This thread is still working. Stop it or wait for it to finish.", true); return false; }
-        let runs: Vec<Run> = t.runs.iter().map(|i| self.runs[*i].clone()).collect();
+        if text.eq_ignore_ascii_case(tc::compaction::COMMAND) { return self.compact_thread_in(ws, thread_id, agent_id); }
+        let ws = ws.to_path_buf();
+        let Some((runs, live)) = self.thread_runs(&ws, thread_id) else { return false };
+        if live { self.toast("This thread is still working. Stop it or wait for it to finish.", true); return false; }
         let last = runs.last().unwrap().clone();
         // The last real turn (compaction turns are bookkeeping) decides which agent continues by default.
         let prev = runs.iter().rev().find(|r| !tc::compaction::is_compaction(r)).cloned().unwrap_or_else(|| last.clone());
@@ -655,7 +744,7 @@ impl State {
         if !keep && tc::compaction::should_compact_thread(runs.iter(), &prev.agent, self.settings.auto_compact, self.settings.compact_percent) {
             let tokens = tc::compaction::thread_tokens(runs.iter());
             let compactor = Some(prev.agent.id.clone()).filter(|id| self.agent(Some(id)).is_some_and(|a| a.available)).or(Some(agent.id.clone()));
-            if self.compact_thread(thread_id, compactor) {
+            if self.compact_thread_in(&ws, thread_id, compactor) {
                 self.pending_after_compact.insert(thread_id.to_string(), (kind, text, agent_id));
                 self.toast(format!("This chat holds {} tokens. Compacting it first, then sending your message.", bridge::fmt_tokens(tokens)), false);
                 return true;
@@ -687,19 +776,24 @@ impl State {
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
             use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::FollowUp, compaction: None,
         };
+        let open = self.is_open(&launch.ws);
         let ok = self.launch(launch).is_some();
-        if ok { self.correction = None; }
+        if ok && open { self.correction = None; }
         ok
     }
 
     /// Compacts a thread: Claude Code compacts its own session with `/compact`; other agents write a summary (Codex
     /// from its resumed session, the rest from the transcript). Later turns start from the summary.
     pub fn compact_thread(&mut self, thread_id: &str, agent_id: Option<String>) -> bool {
-        use tc::compaction as cp;
         let Some(ws) = self.workspace.clone() else { return false };
-        let Some(t) = self.thread(Some(thread_id)) else { return false };
-        if t.live { self.toast("This thread is still working. Stop it or wait for it to finish.", true); return false; }
-        let runs: Vec<Run> = t.runs.iter().map(|i| self.runs[*i].clone()).collect();
+        self.compact_thread_in(&ws, thread_id, agent_id)
+    }
+
+    pub fn compact_thread_in(&mut self, ws: &Path, thread_id: &str, agent_id: Option<String>) -> bool {
+        use tc::compaction as cp;
+        let ws = ws.to_path_buf();
+        let Some((runs, live)) = self.thread_runs(&ws, thread_id) else { return false };
+        if live { self.toast("This thread is still working. Stop it or wait for it to finish.", true); return false; }
         let (comp, after) = cp::since_last_compaction(&runs);
         if after.is_empty() { self.toast("Nothing new to compact since the last summary.", false); return false; }
         let prev = (*after.last().unwrap()).clone();
@@ -746,7 +840,8 @@ impl State {
         if let Some((kind, text, agent)) = pending {
             // Never loop: after a failed compaction this one message goes with the full history.
             if !ok { self.keep_full.insert(tid.clone()); }
-            self.send_follow_up(&tid, kind, &text, agent);
+            let ws = PathBuf::from(&run.workspace_path);
+            self.send_follow_up_in(&ws, &tid, kind, &text, agent);
         }
     }
 
@@ -841,7 +936,10 @@ impl State {
         req.optional_tools = l.optional_tools.clone();
         if let Some(sid) = &l.resume { let _ = g("recorder::event", || rec.event("note", "Continuing the agent's session", Some(sid))); }
 
-        self.runs.insert(0, run);
+        if self.is_open(&l.ws) { self.runs.insert(0, run); } else {
+            let key = l.ws.canonicalize().unwrap_or_else(|_| l.ws.clone());
+            self.away.entry(key).or_default().insert(0, run);
+        }
         self.bump();
         let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
         self.cancels.insert(id.clone(), cancel_tx);
@@ -928,19 +1026,23 @@ impl State {
             Finish::Compaction => self.compaction_finished(&fin),
             _ => self.turn_finished(&fin),
         }
-        if watch { self.refresh_workspace_info(); }
+        if watch && self.is_open(Path::new(&fin.workspace_path)) { self.refresh_workspace_info(); }
     }
 
     fn turn_finished(&mut self, run: &Run) {
+        // A chat in a project that isn't open here (the iPhone's): say which project.
+        let wh = if self.is_open(Path::new(&run.workspace_path)) { String::new() } else {
+            format!(" in {}", Path::new(&run.workspace_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+        };
         match run.status {
             RunStatus::Succeeded => {
-                if bridge::needs_input(run.answer()).is_some() { self.toast(format!("{} needs your input to continue.", run.agent.short_name()), false); }
+                if bridge::needs_input(run.answer()).is_some() { self.toast(format!("{}{wh} needs your input to continue.", run.agent.short_name()), false); }
                 else {
                     let n = run.files.iter().filter(|f| f.kind != FileChangeKind::Read).count();
-                    self.toast(format!("{} finished: {n} file{} changed.", run.agent.short_name(), if n == 1 { "" } else { "s" }), false);
+                    self.toast(format!("{} finished{wh}: {n} file{} changed.", run.agent.short_name(), if n == 1 { "" } else { "s" }), false);
                 }
             }
-            RunStatus::Failed => self.toast(format!("{} failed: {}", run.agent.short_name(), run.error.clone().unwrap_or_else(|| "error".into())), true),
+            RunStatus::Failed => self.toast(format!("{} failed{wh}: {}", run.agent.short_name(), run.error.clone().unwrap_or_else(|| "error".into())), true),
             _ => {}
         }
     }
@@ -1314,6 +1416,53 @@ impl State {
         self.bg.blocking(load_skills_with_categories, |s, r| { if let Some((sk, c)) = r { s.skills = sk; s.skill_cat = c; } });
     }
 
+    /// Installs skills dropped or picked from Finder: folders (containing SKILL.md, possibly nested) are copied in
+    /// as-is; a `.zip` is extracted first (via macOS's own `unzip`, no new dependency) and then installed the same
+    /// way. One toast at the end names everything that actually got added; a path with no SKILL.md anywhere in it
+    /// is silently skipped rather than erroring the whole drop, so one bad file in a multi-drop doesn't block the rest.
+    pub fn install_skill_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() { return; }
+        self.bg.blocking(move || {
+            let mut installed: Vec<String> = vec![];
+            let mut errors: Vec<String> = vec![];
+            for p in paths {
+                let label = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let is_zip = p.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false);
+                if is_zip {
+                    let dir = std::env::temp_dir().join(format!("tensile-skill-zip-{}", uuid::Uuid::new_v4()));
+                    let _ = std::fs::create_dir_all(&dir);
+                    let ok = std::process::Command::new("/usr/bin/unzip").arg("-qq").arg(&p).arg("-d").arg(&dir)
+                        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                        .status().map(|s| s.success()).unwrap_or(false);
+                    if ok {
+                        match tensile_core::skills::install_from(&dir, Some(p.file_stem().unwrap_or_default().to_string_lossy().as_ref())) {
+                            Ok(names) => installed.extend(names),
+                            Err(e) => errors.push(format!("{label}: {e}")),
+                        }
+                    } else { errors.push(format!("{label}: couldn't unzip it")); }
+                    let _ = std::fs::remove_dir_all(&dir);
+                } else if p.is_dir() {
+                    match tensile_core::skills::install_from(&p, None) {
+                        Ok(names) => installed.extend(names),
+                        Err(e) => errors.push(format!("{label}: {e}")),
+                    }
+                } else {
+                    errors.push(format!("{label}: not a skill folder or a .zip of one"));
+                }
+            }
+            (installed, errors)
+        }, |s, r| {
+            let Some((installed, errors)) = r else { s.toast("Couldn't add that skill.", true); return };
+            if !installed.is_empty() { s.reload_skills(); }
+            match (installed.len(), errors.len()) {
+                (0, 0) => {}
+                (n, 0) => s.toast(if n == 1 { format!("Added {}.", installed[0]) } else { format!("Added {n} skills: {}.", installed.join(", ")) }, false),
+                (0, _) => s.toast(errors.join("; "), true),
+                (n, _) => s.toast(format!("Added {n}; {}", errors.join("; ")), true),
+            }
+        });
+    }
+
     pub fn skill_category(&self, s: &Skill) -> SkillCategory { self.skill_cat.get(&s.id()).copied().unwrap_or(SkillCategory::General) }
 
     pub fn toggle_skill(&mut self, s: &Skill) {
@@ -1352,7 +1501,7 @@ impl State {
             .unwrap_or_else(|| SERVICE_FALLBACK.iter().map(|(a, n, e, h, p, s)| KeyRowInfo { account: (*a).into(), name: (*n).into(), env_key: (*e).into(), hint: (*h).into(), purpose: (*p).into(), signup: (*s).into() }).collect());
         let accounts: Vec<String> = self.cloud_keys.iter().chain(self.service_keys.iter()).map(|k| k.account.clone()).collect();
         self.bg.blocking(move || {
-            let present: HashMap<String, bool> = accounts.into_iter().map(|a| { let p = g("keychain::get", || tc::keychain::get(&a)).flatten().is_some(); (a, p) }).collect();
+            let present: HashMap<String, bool> = accounts.into_iter().map(|a| { let p = g("keychain::exists", || tc::keychain::exists(&a)).unwrap_or(false); (a, p) }).collect();
             let search = g("service_keys::active_search_provider", tc::service_keys::active_search_provider);
             let browser = g("home::browser_app", tc::home::browser_app);
             let cua = g("home::cua_driver", tc::home::cua_driver);

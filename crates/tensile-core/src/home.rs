@@ -133,6 +133,7 @@ fn seed_skills() {
         let pristine = recorded.get(&rel).is_some_and(|h| h.contains(&current)) || previous.get(&rel).is_some_and(|h| h.contains(&current));
         if pristine && replace_dir(&folder, &target).is_ok() { recorded.insert(rel.clone(), [bundled].into()); }
     }
+    retire_skills(&skills, &mut manifest, &mut recorded);
     // Category descriptions next to the skills.
     if let Ok(items) = std::fs::read_dir(&bundle) {
         for d in items.flatten() {
@@ -148,6 +149,23 @@ fn seed_skills() {
     let lines: Vec<String> = recorded.iter().flat_map(|(rel, hs)| hs.iter().map(move |h| format!("{rel}\t{h:016x}"))).collect();
     let tmp = hashes_file().with_extension("tmp");
     if std::fs::write(&tmp, lines.join("\n")).is_ok() { let _ = std::fs::rename(&tmp, hashes_file()); }
+}
+
+/// Skills an earlier version shipped and this one no longer does (they were written for one person: his clients,
+/// outreach and posts). A copy that is still exactly what Tensile put there is deleted; one the user or an
+/// agent changed is kept and becomes the user's own (dropped from the manifest, so it shows as installed, not core).
+pub const RETIRED_SKILLS: [&str; 4] = [
+    "productivity/client-outreach-challenge", "social-media/x-post-drafting", "software-development/client-site-edits",
+    "creative/branded-greeting-cards",
+];
+
+fn retire_skills(skills: &Path, manifest: &mut BTreeSet<String>, recorded: &mut std::collections::BTreeMap<String, BTreeSet<u64>>) {
+    for rel in RETIRED_SKILLS {
+        if !manifest.remove(rel) { continue; } // never seeded here, or already the user's own
+        let hashes = recorded.remove(rel).unwrap_or_default();
+        let target = skills.join(rel);
+        if target.is_dir() && hashes.contains(&skill_fingerprint(&target)) { let _ = std::fs::remove_dir_all(&target); }
+    }
 }
 
 /// The tool scripts are refreshed from the bundle on every launch (they are code, not knowledge).
@@ -232,6 +250,20 @@ mod tests {
         assert!(is_protected(&h.join("permissions/answers/x.json")));
         assert!(!is_protected(&h.join("skills/x/SKILL.md")));
         assert!(agent_writable().contains(&h.join("browser")));
+        // Retired skills: an untouched copy is removed, an edited one stays and is no longer core.
+        let skills = crate::paths::skills_dir();
+        let (gone, edited) = (skills.join(RETIRED_SKILLS[0]), skills.join(RETIRED_SKILLS[1]));
+        for d in [&gone, &edited] { std::fs::create_dir_all(d).unwrap(); std::fs::write(d.join("SKILL.md"), "---\nname: x\n---\n").unwrap(); }
+        let mut manifest: BTreeSet<String> = [RETIRED_SKILLS[0].to_string(), RETIRED_SKILLS[1].to_string()].into();
+        let mut recorded: std::collections::BTreeMap<String, BTreeSet<u64>> = Default::default();
+        recorded.insert(RETIRED_SKILLS[0].into(), [skill_fingerprint(&gone)].into());
+        recorded.insert(RETIRED_SKILLS[1].into(), [skill_fingerprint(&edited)].into());
+        std::fs::write(edited.join("SKILL.md"), "---\nname: x\n---\nmy notes\n").unwrap();
+        retire_skills(&skills, &mut manifest, &mut recorded);
+        assert!(!gone.exists(), "an untouched retired skill is removed");
+        assert!(edited.join("SKILL.md").is_file(), "an edited retired skill is kept");
+        assert!(manifest.is_empty() && recorded.is_empty());
+        for r in RETIRED_SKILLS { assert!(crate::paths::resource("Skills").unwrap().join(r).symlink_metadata().is_err(), "{r} is no longer bundled"); }
         // A skill deleted by the user is not copied back on the next seed.
         let first = crate::skills::top_level_skill_folders(&crate::paths::skills_dir(), 4);
         assert!(!first.is_empty());

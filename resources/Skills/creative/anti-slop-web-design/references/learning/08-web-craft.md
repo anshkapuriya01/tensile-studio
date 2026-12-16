@@ -1,6 +1,6 @@
 # 08 — Web craft: building distinctive designs in HTML/CSS
 
-*Notes for Ansh, written 15 October 2026. They cover how to actually build non-template layouts that hold up on phones. Browser support comes from the live webstatus.dev API, checked today.[29] "Widely" means Baseline widely available (safe to use without thinking about it). "Newly" means it works in all current major browsers but older devices may lack it. "Limited" means at least one engine is still missing it, so only use it as an enhancement.*
+*Notes written 15 October 2026. They cover how to actually build non-template layouts that hold up on phones. Browser support comes from the live webstatus.dev API, checked today.[29] "Widely" means Baseline widely available (safe to use without thinking about it). "Newly" means it works in all current major browsers but older devices may lack it. "Limited" means at least one engine is still missing it, so only use it as an enhancement.*
 
 ---
 

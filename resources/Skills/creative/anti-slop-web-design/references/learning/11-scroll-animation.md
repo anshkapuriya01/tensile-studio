@@ -193,7 +193,7 @@ Rules that follow for my builds:
 
 ## 9. Worked recipe: sticky card + scrolling captions (built and browser-checked)
 
-Used on Ansh's portfolio story; reuse for any "one object changes while the explanation
+Used on a portfolio story; reuse for any "one object changes while the explanation
 scrolls" scene.
 - **Desktop (min-width 901px):** stage is a normal 12-col grid with `overflow: clip`
   (`hidden` would make it a scroll container and kill sticky). Card column:

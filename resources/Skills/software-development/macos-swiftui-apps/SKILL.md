@@ -2,7 +2,7 @@
 name: macos-swiftui-apps
 description: Use when building a native macOS app in SwiftUI.
 version: 1.0.0
-author: Tensile (for Ansh Kapuriya)
+author: Tensile (for the user)
 license: MIT
 metadata:
   tensile:
@@ -17,20 +17,20 @@ metadata:
 Building, redesigning or debugging a native Mac app (SwiftPM + SwiftUI), including its git/GitHub
 integration and visual verification.
 
-Ansh wants some tools as real Mac software (Swift, not Electron). Example: Tensile Studio in
-`~/ai-test/TensileStudio` (engine `StudioCore`, app `TensileStudio`, CLI `studioctl`).
+For tools that should be real Mac software (Swift, not Electron). Example layout: an AI coding workspace with an
+engine package, the app target and a CLI over the same engine.
 
 ## Look and feel (his rules)
 
-- Theme for his own apps = the Tensile dashboard theme, measured live. See the "His own apps"
-  section of the `anti-slop-web-design` skill's ansh-rules reference for the tokens and how to read them.
+- Theme for the user's own apps = the dashboard theme they already use, measured live. See the "Own apps"
+  section of the `anti-slop-web-design` skill's house-rules reference for the tokens and how to read them.
 - Home screen like every coding tool: a threads sidebar (title, agent + model name, status, live orb) and the open
   thread or a centred new-thread composer (attach, project picker, agent picker), feature hints at ~40% opacity, no
-  dashboard cards. No plan mode: Ansh had it removed (a model must never write the prompt another model executes).
+  dashboard cards. No plan mode: it was removed on purpose (a model must never write the prompt another model executes).
 - His app UIs follow the same AI-slop kill list as his websites (no sparkle icons, no dots between words,
   no arrows on every button...). Check new icons and labels against it.
 - Product rules for his AI coding workspace (skills by job, model suggestions, run titles, attachments):
-  `references/ai-coding-workspace.md`. Read it before changing Tensile Studio's agent features.
+  `references/ai-coding-workspace.md`. Read it before changing the app's agent features.
 - No pink or purple. Smooth, purposeful motion (selection that slides, rows that move when staged),
   UI transitions under ~300 ms, reduced-motion respected.
 
@@ -42,7 +42,7 @@ Ansh wants some tools as real Mac software (Swift, not Electron). Example: Tensi
 2. **Verify the engine headlessly first:** unit tests (`swift test`) plus CLI subcommands that
    exercise each real integration (git status/diff, GitHub via `gh`, catalogue downloads) against
    real repos. Only then wire the UI. For every new engine feature add a CLI subcommand that runs the exact
-   path the UI will call (e.g. `studioctl suggest "<prompt>"`, `studioctl ask <agent> <dir> "<prompt>" <files>`)
+   path the UI will call (e.g. `appctl suggest "<prompt>"`, `appctl ask <agent> <dir> "<prompt>" <files>`)
    and run it once for real with the cheapest model; it catches what unit fixtures can't (real hardware
    numbers, real model files, an agent actually following instructions). Test fixtures should mirror the
    user's real setup (his actual model list, RAM) so the expectations are the ones he will see.

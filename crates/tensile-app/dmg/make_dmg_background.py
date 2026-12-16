@@ -16,9 +16,9 @@ APP_X, APPS_X, ICON_Y = 170, 470, 196
 FONT = "/System/Library/Fonts/SFNS.ttf"
 
 THEMES = {
-    # Tensile's own surfaces: charcoal canvas, warm off-white ink.
-    "dark": {"top": (24, 24, 24), "bottom": (14, 14, 14), "ink": (234, 234, 234), "muted": (234, 234, 234, 120), "line": (234, 234, 234, 70)},
-    "light": {"top": (250, 249, 247), "bottom": (240, 238, 235), "ink": (29, 29, 31), "muted": (29, 29, 31, 140), "line": (29, 29, 31, 60)},
+    "dark": {"top": (24, 24, 24), "bottom": (14, 14, 14), "ink": (234, 234, 234), "muted": (234, 234, 234, 180), "line": (234, 234, 234, 90)},
+    # White canvas. Finder's icon names are black, so the caption and the arrow are black too.
+    "light": {"top": (255, 255, 255), "bottom": (255, 255, 255), "ink": (29, 29, 31), "muted": (70, 70, 74, 255), "line": (60, 60, 64, 160)},
 }
 
 
@@ -67,6 +67,6 @@ def draw(scale, theme, out):
 
 if __name__ == "__main__":
     out = sys.argv[1]
-    theme = sys.argv[2] if len(sys.argv) > 2 else "dark"
+    theme = sys.argv[2] if len(sys.argv) > 2 else "light"
     draw(1, theme, f"{out}/background.png")
     draw(2, theme, f"{out}/background@2x.png")

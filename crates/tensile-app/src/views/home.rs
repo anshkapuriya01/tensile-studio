@@ -20,7 +20,8 @@ pub fn show(ui: &mut Ui, s: &mut State) {
             ui.spacing_mut().item_spacing.y = 22.0;
             title(ui, s);
             composer::composer_card(ui, s);
-            if live.is_empty() { ui.add_space(14.0); hints(ui, s); } else { lanes(ui, s, &live); }
+            // The four hints only until the project has a chat (T3 Code shows nothing under the composer).
+            if !live.is_empty() { lanes(ui, s, &live); } else if s.workspace.is_none() || s.threads().is_empty() { ui.add_space(14.0); hints(ui, s); }
             ui.add_space(30.0);
         });
     });
@@ -31,16 +32,9 @@ fn title(ui: &mut Ui, s: &mut State) {
         ui.spacing_mut().item_spacing.y = 8.0;
         let name = s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "What should we build?".into());
         w::text(ui, name, t::display(28.0), TEXT);
+        // The branch and changes are in the bottom bar; here only Run app (or the running server).
         if s.workspace.is_some() {
-            let gs = s.git_status.clone();
-            w::hcenter(ui, egui::Id::new("home-title-line"), |ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                if let Some(g) = gs.filter(|g| g.is_repo) {
-                    let label = if g.files.is_empty() { format!("⌥ {}", g.branch) } else { format!("⌥ {}, {} changed", g.branch, g.files.len()) };
-                    if w::link(ui, &label, t::mono(10.5), TEXT3).on_hover_text("Review changes").clicked() { s.section = Section::Changes; }
-                }
-                dev_server_control(ui, s);
-            });
+            w::hcenter(ui, egui::Id::new("home-title-line"), |ui| { dev_server_control(ui, s); });
         }
     });
 }
@@ -80,7 +74,8 @@ pub fn dev_server_control(ui: &mut Ui, s: &mut State) {
         }
         other => {
             let failed = matches!(other.as_ref().map(|o| &o.0), Some(DevPhase::Failed(_)));
-            let r = w::quiet_small(ui, "▶ Run app", if failed { AMBER } else { TEXT }, true)
+            let r = if failed { w::quiet_small(ui, "Run failed", AMBER, true) } else { crate::icons::button(ui, crate::icons::Ic::Play, 30.0, false) };
+            let r = r
                 .on_hover_text(if failed { other.as_ref().and_then(|o| if let DevPhase::Failed(m) = &o.0 { Some(m.clone()) } else { None }).unwrap_or_default() }
                     else { format!("Install, start and open {} on localhost. No model needed.", ws.file_name().unwrap_or_default().to_string_lossy()) });
             if r.clicked() { s.start_dev_server(); }

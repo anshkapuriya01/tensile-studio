@@ -32,8 +32,10 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
 
     let mut conv = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     conv.set_clip_rect(scroll_rect.intersect(clip));
-    egui::ScrollArea::vertical().id_salt(("thread", &th.id)).stick_to_bottom(true).auto_shrink([false, false]).show(&mut conv, |ui| {
+    let snapshot_top = ui.data(|d| d.get_temp::<bool>(Id::new("snapshot-scroll-top"))).unwrap_or(false);
+    egui::ScrollArea::vertical().id_salt(("thread", &th.id)).stick_to_bottom(!snapshot_top).auto_shrink([false, false]).show(&mut conv, |ui| {
         w::centered(ui, 860.0, 28.0, |ui| {
+            crate::widgets::snapshot_scroll_top(ui);
             ui.add_space(24.0);
             for (i, r) in runs.iter().enumerate() {
                 turn(ui, s, r, i + 1 == runs.len());
@@ -74,37 +76,38 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
             ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(lw);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                w::trunc(ui, title, t::display(20.0), TEXT);
+                w::trunc(ui, title, t::display(19.0), TEXT);
+                // One quiet line: model and context (tokens, cost and the compaction point on hover).
+                let prev = runs.iter().rev().find(|r| !compaction::is_compaction(r)).unwrap_or(last);
+                let ctx_tokens = compaction::thread_tokens(runs.iter());
+                let limit = compaction::threshold(&prev.agent, s.settings.compact_percent, ctx_tokens);
+                let tokens: i64 = runs.iter().map(|r| r.usage.total()).sum();
+                let cost: f64 = runs.iter().filter_map(|r| r.cost_usd).sum();
+                let over = ctx_tokens >= limit;
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    w::chip(ui, &bridge::model_label(last), agent_color(&last.agent.family), false);
-                    w::chip(ui, last.permission.title(), TEXT3, false);
-                    let tokens: i64 = runs.iter().map(|r| r.usage.total()).sum();
-                    if tokens > 0 { w::text(ui, format!("{} tokens", bridge::fmt_tokens(tokens)), t::mono(9.0), TEXT3); }
-                    let cost: f64 = runs.iter().filter_map(|r| r.cost_usd).sum();
-                    if cost > 0.0 { w::text(ui, bridge::fmt_cost(Some(cost)), t::mono(9.0), TEXT3); }
-                    // How much context the next message carries, against the point where it compacts.
-                    let prev = runs.iter().rev().find(|r| !compaction::is_compaction(r)).unwrap_or(last);
-                    let ctx_tokens = compaction::thread_tokens(runs.iter());
-                    let limit = compaction::threshold(&prev.agent, s.settings.compact_percent, ctx_tokens);
-                    let c = if ctx_tokens >= limit { AMBER } else { TEXT3 };
-                    w::text(ui, format!("{} context", bridge::fmt_tokens(ctx_tokens)), t::mono(9.0), c)
-                        .on_hover_text(format!("The next message carries about {} tokens of conversation. {} at {} ({}% of {}'s window, at most {}).",
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    w::text(ui, bridge::model_label(last), t::mono(9.5), TEXT4);
+                    w::text(ui, "·", t::mono(9.5), TEXT4);
+                    w::text(ui, format!("{} context", bridge::fmt_tokens(ctx_tokens)), t::mono(9.5), if over { AMBER } else { TEXT4 })
+                        .on_hover_text(format!("{} tokens used in this chat{}. The next message carries about {} tokens of conversation. {} at {} ({}% of {}'s window, at most {}).",
+                            bridge::fmt_tokens(tokens), if cost > 0.0 { format!(" ({})", bridge::fmt_cost(Some(cost))) } else { String::new() },
                             bridge::fmt_tokens(ctx_tokens), if s.settings.auto_compact { "Tensile compacts it first" } else { "Automatic compaction is off; it would compact" },
                             bridge::fmt_tokens(limit), s.settings.compact_percent, prev.agent.short_name(), bridge::fmt_tokens(compaction::MAX_BEFORE_COMPACT)));
                 });
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::icon(ui, "≋", 30.0, false).on_hover_text("Everything the last turn did: tools, requests, tokens, raw output").clicked() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if crate::icons::button(ui, crate::icons::Ic::Runs, 30.0, false).on_hover_text("Run details: tools, requests, tokens, raw output").clicked() {
                     s.selected_run = Some(last.id.clone());
                     s.section = Section::Runs;
                 }
-                if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
                 let compactable = !th.live && runs.iter().rposition(|r| compaction::is_compaction(r) && r.status == RunStatus::Succeeded).map(|i| i + 1 < runs.len()).unwrap_or(true);
-                if w::quiet_small(ui, "Compact", TEXT2, compactable).on_hover_text("Replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
+                if ui.add_enabled_ui(compactable, |ui| crate::icons::button(ui, crate::icons::Ic::Compact, 30.0, false)).inner
+                    .on_hover_text("Compact: replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
                     s.compact_thread(&th.id, None);
                 }
                 home::dev_server_control(ui, s);
+                if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
             });
         });
     });
@@ -164,7 +167,16 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
             });
         });
         if let Some(atts) = run.attachments.as_ref().filter(|a| !a.is_empty()) {
-            ui.horizontal_wrapped(|ui| { for a in atts { w::chip(ui, &a.name, TEXT3, false); } });
+            // Preview cards under your message; click one to see the file.
+            let files: Vec<std::path::PathBuf> = atts.iter().map(|a| std::path::PathBuf::from(&a.path)).collect();
+            let mut open = None;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min).with_main_wrap(true), |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for (i, f) in files.iter().enumerate().rev() {
+                    if crate::views::viewer::card(ui, f, false, true) == crate::views::viewer::CardAction::Open { open = Some(i); }
+                }
+            });
+            if let Some(i) = open { crate::views::viewer::open(s, files, i); }
         }
     });
     ui.add_space(14.0);
@@ -182,26 +194,12 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
     });
     if run.status.is_active() {
         w::activity_orb(ui, run, 26.0);
-        if !run.thinking.is_empty() && run.text.is_empty() {
-            egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                w::eyebrow_c(ui, "Thinking", TEXT3);
-                w::wrap(ui, views::tail(&run.thinking, 900), t::mono(10.0), TEXT3);
-            });
-        }
+        if !run.thinking.trim().is_empty() { thinking_box(ui, run, true); }
         activity(ui, run);
         if !run.text.is_empty() { views::markdown(ui, Id::new(("live", &run.id)), views::tail(&run.text, 2400)); }
     } else {
+        if !run.thinking.trim().is_empty() { thinking_box(ui, run, false); }
         activity(ui, run);
-        if !run.thinking.trim().is_empty() {
-            let id = Id::new(("think", &run.id));
-            if w::disclosure(ui, id, "Thinking", &format!("{} chars", run.thinking.len())) {
-                egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    w::selectable(ui, &run.thinking, t::mono(10.0), TEXT3);
-                });
-            }
-        }
         let body = bridge::without_title_line(run.answer());
         if body.is_empty() {
             w::text(ui, if run.status == RunStatus::Cancelled { "Stopped before it answered." } else { "No answer." }, t::ui(12.5), TEXT3);
@@ -247,36 +245,171 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
     }
 }
 
-/// Tool steps (RunActivity): a row per tool call with status, name, summary and timing; click to see the output.
+/// Soft yellow for the model's thinking, so it never reads like the answer.
+const THINK: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xD8, 0x8A);
+
+/// The model's thinking in its own yellow box of fixed height: it scrolls inside (following the newest line while the
+/// agent works) instead of pushing the conversation down. Finished turns show one line until you open it.
+fn thinking_box(ui: &mut Ui, run: &Run, live: bool) {
+    let id = Id::new(("think", &run.id));
+    let open = live || w::flag(ui, id);
+    let fill = mix(BASE, AMBER, 0.075);
+    let resp = egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin { left: 12, right: 12, top: 9, bottom: if open { 10 } else { 9 } })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let head = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let ctx = ui.ctx().clone();
+                // The bulb glows in and out while the model thinks.
+                let glow = if live { 0.55 + 0.45 * ((ctx.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5) } else { 1.0 };
+                if live { ctx.request_repaint_after(std::time::Duration::from_millis(33)); }
+                crate::icons::glyph(ui, crate::icons::Ic::Bulb, 13.0, mix(fill, AMBER, glow));
+                w::eyebrow_c(ui, if live { "Thinking" } else { "Thought" }, AMBER);
+                w::text(ui, format!("{} words", run.thinking.split_whitespace().count()), t::mono(9.0), mix(fill, AMBER, 0.6));
+                if !open {
+                    let last = run.thinking.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+                    let avail = ui.available_width() - 24.0;
+                    ui.allocate_ui(vec2(avail.max(40.0), 16.0), |ui| { w::trunc(ui, last, t::mono(9.5), mix(fill, THINK, 0.7)); });
+                }
+                if !live {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::BOUNCY);
+                        let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                        crate::icons::paint_xf(ui.painter(), r, crate::icons::Ic::ChevronDown, AMBER, crate::icons::Xf { rot: turn, sx: 1.0, sy: 1.0 });
+                    });
+                }
+            }).response.interact(egui::Sense::click());
+            if !live {
+                if head.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                if head.clicked() { w::set_flag(ui, id, !open); }
+            }
+            if open {
+                // Opens to its full height with a spring; never taller than 132 px (live) / 220 px (done).
+                let max_h = if live { 132.0 } else { 220.0 };
+                let h = crate::anim::spring_from(ui.ctx(), id.with("h"), 0.0, max_h, crate::anim::SMOOTH).max(0.0);
+                egui::ScrollArea::vertical().id_salt(id.with("scroll")).max_height(h).min_scrolled_height(h.min(max_h)).stick_to_bottom(live).auto_shrink([false, true]).show(ui, |ui| {
+                    let text = if live { views::tail(&run.thinking, 6000) } else { views::cut(&run.thinking, 60_000) };
+                    ui.add(egui::Label::new(egui::RichText::new(text).font(t::mono(10.5)).color(THINK)).wrap().selectable(true));
+                });
+            } else {
+                let _ = crate::anim::spring(ui.ctx(), id.with("h"), 0.0, crate::anim::SMOOTH);
+            }
+        }).response;
+    let _ = resp;
+}
+
+/// The shell command a tool call ran, when it is one (Bash, terminal, exec…).
+fn shell_command(input: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(input).ok()?;
+    let c = v.get("command").or_else(|| v.get("cmd"))?;
+    match c {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")),
+        _ => None,
+    }
+}
+
+/// Tool steps (RunActivity) in one box of fixed height that scrolls inside: a row per tool call with status, name and
+/// summary; shell commands read as `$ command`. Click a row for its input and output, each in its own small
+/// scrolling well. Finished turns fold the steps into one line until you open them.
 pub fn activity(ui: &mut Ui, run: &Run) {
     if run.tool_calls.is_empty() { return; }
+    let live = run.status.is_active();
     let id = Id::new(("steps", &run.id));
-    let open_all = run.status.is_active() || run.tool_calls.len() <= 6;
-    let show_all = open_all || w::flag(ui, id);
-    egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+    let open = live || w::flag(ui, id);
+    let n = run.tool_calls.len();
+    let shells = run.tool_calls.iter().filter(|c| shell_command(&c.input).is_some()).count();
+    let failed = run.tool_calls.iter().filter(|c| c.is_error).count();
+    egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
-        let calls: Vec<_> = if show_all { run.tool_calls.iter().collect() } else { run.tool_calls.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect() };
-        if !show_all && w::link(ui, &format!("› {} earlier steps", run.tool_calls.len() - calls.len()), t::ui(10.5), TEXT3).clicked() { w::set_flag(ui, id, true); }
-        for c in calls {
-            let cid = Id::new(("tool", &run.id, &c.id));
-            let open = w::flag(ui, cid);
-            let r = ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                if c.t_end.is_none() { w::spinner(ui, 10.0); } else if c.is_error { w::text(ui, "✕", t::ui_b(10.0), EMBER); } else { w::text(ui, "✓", t::ui_b(10.0), MINT); }
-                w::text(ui, &c.name, t::mono_m(10.0), TEXT);
-                let dur = c.t_end.map(|e| bridge::fmt_ms(Some((e - c.t_start) * 1000.0))).unwrap_or_default();
-                let avail = ui.available_width() - 60.0;
-                ui.allocate_ui(vec2(avail.max(40.0), 16.0), |ui| { w::trunc(ui, bridge::tool_summary(&c.input), t::mono(9.5), TEXT3); });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, dur, t::mono(9.0), TEXT4); });
-            }).response.interact(egui::Sense::click());
-            if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-            if r.clicked() { w::set_flag(ui, cid, !open); }
-            if open {
-                views::mono_block(ui, cid.with("in"), &c.input, 160.0);
-                if let Some(o) = &c.output { views::code_view(ui, cid.with("out"), o, &views::tool_lang(&c.input), 220.0); }
+        let head = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            crate::icons::glyph(ui, crate::icons::Ic::Terminal, 13.0, TEXT3);
+            w::text(ui, format!("{n} step{}", if n == 1 { "" } else { "s" }), t::ui_m(10.5), TEXT2);
+            if shells > 0 { w::text(ui, format!("{shells} command{}", if shells == 1 { "" } else { "s" }), t::mono(9.0), TEXT4); }
+            if failed > 0 { w::text(ui, format!("{failed} failed"), t::mono(9.0), EMBER); }
+            if !open {
+                if let Some(c) = run.tool_calls.last() {
+                    let avail = ui.available_width() - 24.0;
+                    let last = shell_command(&c.input).map(|c| format!("$ {}", c.lines().next().unwrap_or(""))).unwrap_or_else(|| format!("{} {}", c.name, crate::bridge::tool_summary(&c.input)));
+                    ui.allocate_ui(vec2(avail.max(40.0), 16.0), |ui| { w::trunc(ui, last, t::mono(9.5), TEXT4); });
+                }
             }
+            if !live {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::BOUNCY);
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                    crate::icons::paint_xf(ui.painter(), r, crate::icons::Ic::ChevronDown, TEXT3, crate::icons::Xf { rot: turn, sx: 1.0, sy: 1.0 });
+                });
+            }
+        }).response.interact(egui::Sense::click());
+        if !live {
+            if head.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if head.clicked() { w::set_flag(ui, id, !open); }
         }
+        if !open { return; }
+        let max_h = 230.0;
+        let h = crate::anim::spring_from(ui.ctx(), id.with("h"), 0.0, max_h, crate::anim::SMOOTH).max(0.0);
+        egui::ScrollArea::vertical().id_salt(id.with("scroll")).max_height(h).stick_to_bottom(live).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for c in &run.tool_calls {
+                let cid = Id::new(("tool", &run.id, &c.id));
+                let row_open = w::flag(ui, cid);
+                let cmd = shell_command(&c.input);
+                let r = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    if c.t_end.is_none() { w::spinner(ui, 10.0); } else if c.is_error { w::text(ui, "✕", t::ui_b(10.0), EMBER); } else { w::text(ui, "✓", t::ui_b(10.0), MINT); }
+                    let dur = c.t_end.map(|e| crate::bridge::fmt_ms(Some((e - c.t_start) * 1000.0))).unwrap_or_default();
+                    let avail = ui.available_width() - 56.0;
+                    match &cmd {
+                        Some(command) => {
+                            ui.allocate_ui(vec2(avail.max(40.0), 18.0), |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    w::text(ui, "$ ", t::mono_b(10.0), MINT);
+                                    w::trunc(ui, command.lines().next().unwrap_or(""), t::mono(10.0), TEXT);
+                                });
+                            });
+                        }
+                        None => {
+                            w::text(ui, &c.name, t::mono_m(10.0), TEXT);
+                            ui.allocate_ui(vec2((avail - 80.0).max(40.0), 16.0), |ui| { w::trunc(ui, crate::bridge::tool_summary(&c.input), t::mono(9.5), TEXT3); });
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, dur, t::mono(9.0), TEXT4); });
+                }).response.interact(egui::Sense::click());
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    ui.painter().rect_filled(r.rect.expand2(vec2(4.0, 1.0)), CornerRadius::same(6), egui::Color32::from_white_alpha(6));
+                }
+                if r.clicked() { w::set_flag(ui, cid, !row_open); }
+                if row_open {
+                    match &cmd {
+                        Some(command) => terminal_well(ui, cid.with("cmd"), &format!("$ {command}"), 90.0, TEXT, true),
+                        None => views::mono_block(ui, cid.with("in"), &c.input, 90.0),
+                    }
+                    if let Some(o) = &c.output {
+                        if cmd.is_some() { terminal_well(ui, cid.with("out"), o, 150.0, TEXT2, false); }
+                        else { views::code_view(ui, cid.with("out"), o, &views::tool_lang(&c.input), 150.0); }
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// A terminal-style well: near-black, monospaced, fixed height, scrolls inside.
+fn terminal_well(ui: &mut Ui, id: Id, text: &str, max_h: f32, color: egui::Color32, wrap: bool) {
+    egui::Frame::new().fill(mix(CANVAS, BASE, 0.4)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let area = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
+        area.id_salt(id).max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+            let shown = if text.len() > 60_000 { format!("{}\n… ({} more bytes)", views::cut(text, 60_000), text.len() - 60_000) } else { text.to_string() };
+            let label = egui::Label::new(egui::RichText::new(if shown.is_empty() { "(no output)".into() } else { shown }).font(t::mono(10.0)).color(color)).selectable(true);
+            ui.add(if wrap { label.wrap() } else { label.extend() });
+        });
     });
 }
 
@@ -320,7 +453,7 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
         egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 10 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if w::icon(ui, "⎘", 26.0, false).on_hover_text("Attach files to this reply (or paste or drop them here)").clicked() { s.pick_attachments(); }
+                if w::icon(ui, "📎", 26.0, false).on_hover_text("Attach files to this reply (or paste or drop them here)").clicked() { s.pick_attachments(); }
                 composer::skill_picker(ui, s, Id::new(("reply-skills", &th.id)), &mut text);
                 compact_chip(ui, s, th, last);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

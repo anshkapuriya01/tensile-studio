@@ -297,6 +297,196 @@ fn codex_from_session_file(f: &Path) -> Option<CliQuota> {
 #[allow(dead_code)]
 fn iso(d: &DateTime<Utc>) -> String { d.to_rfc3339_opts(SecondsFormat::Secs, true) }
 
+// MARK: - live limits (asked at launch, not only after a run)
+
+/// Claude Code's plan usage from Anthropic's OAuth usage endpoint (`/api/oauth/usage`, the numbers Claude Code's own
+/// /usage shows). The sign-in token is read from the Keychain item Claude Code keeps ("Claude Code-credentials")
+/// through /usr/bin/security, the tool Claude Code itself stores it with, so macOS doesn't prompt. The token is used for
+/// this one request only and never stored or logged.
+pub fn claude_live() -> Option<CliQuota> {
+    crate::shell::which("claude")?;
+    let out = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    if !out.status.success() { return None; }
+    let cred: Value = serde_json::from_slice(String::from_utf8_lossy(&out.stdout).trim().as_bytes()).ok()?;
+    let oauth = cred.get("claudeAiOauth")?;
+    let token = oauth.get("accessToken")?.as_str()?.to_string();
+    if let Some(exp) = num(oauth.get("expiresAt")) { if exp / 1000.0 < Utc::now().timestamp() as f64 { return None; } }
+    let plan = oauth.get("subscriptionType").and_then(|v| v.as_str()).map(capitalized);
+    let body = std::thread::spawn(move || -> Option<Value> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async move {
+            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().ok()?;
+            let r = client.get("https://api.anthropic.com/api/oauth/usage").bearer_auth(token)
+                .header("anthropic-beta", "oauth-2025-04-20").header("accept", "application/json").send().await.ok()?;
+            if !r.status().is_success() { return None; }
+            r.json::<Value>().await.ok()
+        })
+    }).join().ok()??;
+    claude_quota_from_oauth_usage(&body, plan, Utc::now())
+}
+
+/// `/api/oauth/usage`: `{"five_hour":{"utilization":8.0,"resets_at":"…"},"seven_day":{…},"seven_day_opus":null,…}`
+/// (utilization is already a percentage here).
+pub fn claude_quota_from_oauth_usage(v: &Value, plan: Option<String>, now: DateTime<Utc>) -> Option<CliQuota> {
+    let mut windows = vec![];
+    for (key, title) in [("five_hour", "5-hour"), ("seven_day", "Weekly"), ("seven_day_opus", "Weekly (Opus)"), ("seven_day_sonnet", "Weekly (Sonnet)")] {
+        let Some(w) = v.get(key).filter(|w| w.is_object()) else { continue };
+        let Some(u) = num(w.get("utilization")) else { continue };
+        let resets = w.get("resets_at").and_then(|r| r.as_str()).and_then(|r| DateTime::parse_from_rfc3339(r).ok()).map(|d| d.with_timezone(&Utc));
+        windows.push(QuotaWindow { name: title.into(), used_percent: u, resets_at: resets });
+    }
+    if windows.is_empty() { return None; }
+    let full = windows.iter().any(|w| w.used_percent >= 100.0);
+    Some(CliQuota { id: "claude-code".into(), family: "Claude Code".into(), plan, windows, status: Some(if full { "rejected" } else { "allowed" }.into()), updated_at: now })
+}
+
+/// Codex's limits from `codex app-server` (JSON-RPC over stdio: initialize, then `account/rateLimits/read`), the same
+/// numbers its /status shows. Gives up after 15 s.
+pub fn codex_live() -> Option<CliQuota> {
+    use std::io::{BufRead, BufReader, Write};
+    let bin = crate::shell::which("codex")?;
+    let mut child = std::process::Command::new(bin).arg("app-server")
+        .envs(crate::shell::child_env(&Default::default()))
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) { if v.get("id").and_then(|i| i.as_i64()) == Some(2) { let _ = tx.send(v); return; } }
+        }
+    });
+    let msgs = [
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "tensile-studio", "title": "Tensile Studio", "version": env!("CARGO_PKG_VERSION")}}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": null}),
+    ];
+    for m in msgs { if writeln!(stdin, "{m}").is_err() { break; } }
+    let reply = rx.recv_timeout(std::time::Duration::from_secs(15)).ok();
+    let _ = child.kill();
+    let _ = child.wait();
+    codex_quota_from_app_server(reply?.get("result")?, Utc::now())
+}
+
+/// `account/rateLimits/read` result: `{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":43200,"resetsAt":…},
+/// "secondary":null,"planType":"free","rateLimitReachedType":null}}`.
+pub fn codex_quota_from_app_server(result: &Value, now: DateTime<Utc>) -> Option<CliQuota> {
+    let rl = result.get("rateLimits")?;
+    let mut windows = vec![];
+    for key in ["primary", "secondary"] {
+        let Some(w) = rl.get(key).filter(|w| w.is_object()) else { continue };
+        let Some(used) = num(w.get("usedPercent")) else { continue };
+        let minutes = num(w.get("windowDurationMins")).unwrap_or(0.0) as i64;
+        windows.push(QuotaWindow { name: window_name(minutes), used_percent: used, resets_at: date(w.get("resetsAt")) });
+    }
+    if windows.is_empty() { return None; }
+    let reached = rl.get("rateLimitReachedType").and_then(|v| v.as_str());
+    Some(CliQuota { id: "codex".into(), family: "Codex CLI".into(), plan: rl.get("planType").and_then(|v| v.as_str()).map(String::from), windows,
+                    status: Some(if reached.is_none() { "allowed" } else { "rejected" }.into()), updated_at: now })
+}
+
+/// `grok usage` (Grok Build).
+pub fn grok_live() -> Option<CliQuota> {
+    let bin = crate::shell::which("grok")?;
+    let out = std::process::Command::new(bin).arg("usage").envs(crate::shell::child_env(&Default::default())).env("GROK_DISABLE_AUTOUPDATER", "1")
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    grok_quota_from_usage(&String::from_utf8_lossy(&out.stdout), Utc::now())
+}
+
+/// Asks every installed CLI that can report its plan limits (Claude Code, Codex, Grok Build) right now, in parallel,
+/// records what came back and returns every CLI's latest limits. Blocking (a few seconds); run it off the UI thread.
+pub fn refresh_live() -> Vec<CliQuota> {
+    let jobs: Vec<std::thread::JoinHandle<Option<CliQuota>>> = vec![std::thread::spawn(claude_live), std::thread::spawn(codex_live), std::thread::spawn(grok_live)];
+    for j in jobs { if let Ok(Some(q)) = j.join() { record_quota(&q); } }
+    quotas()
+}
+
+// MARK: - analytics (Library > Usage chart)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Granularity { Hours, Days, Months }
+
+impl Granularity {
+    pub const ALL: [Granularity; 3] = [Granularity::Hours, Granularity::Days, Granularity::Months];
+    pub fn title(self) -> &'static str { match self { Granularity::Hours => "Hours", Granularity::Days => "Days", Granularity::Months => "Months" } }
+    /// How far back the chart looks.
+    pub fn span(self) -> &'static str { match self { Granularity::Hours => "last 24 hours", Granularity::Days => "last 30 days", Granularity::Months => "last 12 months" } }
+    fn count(self) -> usize { match self { Granularity::Hours => 24, Granularity::Days => 30, Granularity::Months => 12 } }
+}
+
+/// One bar of the usage chart.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bucket {
+    pub start: DateTime<Utc>,
+    /// Axis label: "14:00", "Dec 3", "Dec".
+    pub label: String,
+    /// Longer label for the tooltip: "Mon 14 Dec, 14:00–15:00".
+    pub title: String,
+    pub runs: i64,
+    /// Whole prompt (input + cache read + cache write) and output tokens.
+    pub input: i64,
+    pub output: i64,
+    pub cost_usd: f64,
+    /// Tokens per agent family (Claude Code, Codex CLI, …), for stacked bars.
+    pub by_family: BTreeMap<String, i64>,
+}
+impl Bucket { pub fn tokens(&self) -> i64 { self.input + self.output } }
+
+fn floor_local(d: DateTime<Local>, g: Granularity) -> DateTime<Local> {
+    use chrono::{Datelike, Timelike};
+    let naive = match g {
+        Granularity::Hours => d.date_naive().and_hms_opt(d.hour(), 0, 0).unwrap(),
+        Granularity::Days => d.date_naive().and_hms_opt(0, 0, 0).unwrap(),
+        Granularity::Months => chrono::NaiveDate::from_ymd_opt(d.year(), d.month(), 1).unwrap().and_hms_opt(0, 0, 0).unwrap(),
+    };
+    Local.from_local_datetime(&naive).earliest().unwrap_or(d)
+}
+
+fn step_back(d: DateTime<Local>, g: Granularity, n: i64) -> DateTime<Local> {
+    use chrono::{Datelike, Months};
+    match g {
+        Granularity::Hours => d - chrono::Duration::hours(n),
+        Granularity::Days => {
+            let day = d.date_naive() - chrono::Duration::days(n);
+            Local.from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap_or(d)
+        }
+        Granularity::Months => {
+            let first = chrono::NaiveDate::from_ymd_opt(d.year(), d.month(), 1).unwrap() - Months::new(n as u32);
+            Local.from_local_datetime(&first.and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap_or(d)
+        }
+    }
+}
+
+/// Usage per hour (last 24), day (last 30) or month (last 12), oldest first, ending with the bucket holding `now`.
+/// Empty buckets are kept so the chart's time axis is even.
+pub fn series(entries: &[UsageEntry], g: Granularity, now: DateTime<Utc>) -> Vec<Bucket> {
+    let cur = floor_local(now.with_timezone(&Local), g);
+    let n = g.count();
+    let starts: Vec<DateTime<Local>> = (0..n).rev().map(|i| step_back(cur, g, i as i64)).collect();
+    let mut out: Vec<Bucket> = starts.iter().map(|s| {
+        let (label, title) = match g {
+            Granularity::Hours => (s.format("%H:%M").to_string(), format!("{}, {}–{}", s.format("%a %-d %b"), s.format("%H:00"), (*s + chrono::Duration::hours(1)).format("%H:00"))),
+            Granularity::Days => (s.format("%b %-d").to_string(), s.format("%a %-d %b %Y").to_string()),
+            Granularity::Months => (s.format("%b").to_string(), s.format("%B %Y").to_string()),
+        };
+        Bucket { start: s.with_timezone(&Utc), label, title, ..Default::default() }
+    }).collect();
+    let first = starts[0].with_timezone(&Utc);
+    for e in entries {
+        if e.date < first || e.date > now { continue; }
+        let at = floor_local(e.date.with_timezone(&Local), g).with_timezone(&Utc);
+        let Some(b) = out.iter_mut().rev().find(|b| b.start <= at) else { continue };
+        let tokens_in = e.input + e.cache_read + e.cache_write;
+        b.runs += 1;
+        b.input += tokens_in;
+        b.output += e.output;
+        b.cost_usd += e.cost_usd.unwrap_or(0.0);
+        *b.by_family.entry(e.family.clone()).or_default() += tokens_in + e.output;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,6 +545,47 @@ mod tests {
         assert_eq!(q.windows.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["5-hour", "Weekly"]);
         assert!((q.windows[0].used_percent - 53.0).abs() < 0.01);
         assert_eq!(q.windows[1].resets_at, Utc.timestamp_opt(1795946400, 0).single());
+    }
+
+    #[test]
+    fn claude_oauth_usage_and_codex_app_server_become_quotas() {
+        let now = Utc::now();
+        let body: Value = serde_json::from_str(r#"{"five_hour":{"utilization":8.0,"resets_at":"2026-12-14T21:40:00.263288+00:00"},"seven_day":{"utilization":100.0,"resets_at":"2026-12-20T10:00:00+00:00"},"seven_day_opus":null}"#).unwrap();
+        let q = claude_quota_from_oauth_usage(&body, Some("Pro".into()), now).unwrap();
+        assert_eq!(q.windows.iter().map(|w| (w.name.as_str(), w.used_percent)).collect::<Vec<_>>(), vec![("5-hour", 8.0), ("Weekly", 100.0)]);
+        assert_eq!(q.status.as_deref(), Some("rejected"));
+        assert_eq!(q.windows[0].resets_at.unwrap().format("%H:%M").to_string(), "21:40");
+        assert!(claude_quota_from_oauth_usage(&serde_json::json!({"five_hour": null}), None, now).is_none());
+        let r: Value = serde_json::from_str(r#"{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1799859051},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1799959051},"planType":"plus","rateLimitReachedType":null}}"#).unwrap();
+        let c = codex_quota_from_app_server(&r, now).unwrap();
+        assert_eq!(c.windows.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["5-hour", "Weekly"]);
+        assert_eq!((c.plan.as_deref(), c.status.as_deref()), (Some("plus"), Some("allowed")));
+    }
+
+    #[test]
+    fn series_buckets_by_hour_day_and_month() {
+        let now = Local.with_ymd_and_hms(2026, 12, 14, 15, 30, 0).unwrap().with_timezone(&Utc);
+        let e = |d: DateTime<Utc>, fam: &str, i: i64, o: i64| UsageEntry { date: d, agent_id: "a".into(), family: fam.into(), model: "m".into(),
+            kind: AgentKind::CliAgent, input: i, output: o, cache_read: 0, cache_write: 0, cost_usd: Some(0.25), duration_ms: None, succeeded: true };
+        let at = |y, mo, d, h, mi| Local.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().with_timezone(&Utc);
+        let entries = vec![e(at(2026, 12, 14, 15, 5), "Claude Code", 100, 10), e(at(2026, 12, 14, 9, 59), "Codex CLI", 50, 5),
+                           e(at(2026, 12, 2, 12, 0), "Claude Code", 7, 0), e(at(2026, 3, 1, 0, 0), "Claude Code", 1, 1), e(at(2025, 1, 1, 0, 0), "Old", 9, 9)];
+        let h = series(&entries, Granularity::Hours, now);
+        assert_eq!(h.len(), 24);
+        assert_eq!(h.last().unwrap().label, "15:00");
+        assert_eq!(h.last().unwrap().tokens(), 110);
+        assert_eq!(h.iter().find(|b| b.label == "09:00").unwrap().by_family.get("Codex CLI"), Some(&55));
+        assert_eq!(h.iter().map(|b| b.runs).sum::<i64>(), 2, "older entries fall outside the last 24 hours");
+        let d = series(&entries, Granularity::Days, now);
+        assert_eq!(d.len(), 30);
+        assert_eq!(d.last().unwrap().tokens(), 165);
+        assert_eq!(d.iter().find(|b| b.label == "Dec 2").unwrap().input, 7);
+        let m = series(&entries, Granularity::Months, now);
+        assert_eq!(m.len(), 12);
+        assert_eq!(m.first().unwrap().label, "Jan");
+        assert_eq!(m.iter().find(|b| b.label == "Mar").unwrap().runs, 1);
+        assert_eq!(m.iter().map(|b| b.runs).sum::<i64>(), 4, "the 2025 entry is outside the last 12 months");
+        assert!((m.last().unwrap().cost_usd - 0.75).abs() < 1e-9);
     }
 
     #[test]
