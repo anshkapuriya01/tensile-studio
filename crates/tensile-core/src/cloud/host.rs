@@ -39,6 +39,9 @@ pub enum Status {
     Unlinked,
     /// The server refused: the owner hasn't allowed this link on this Mac yet. Not retried; the app asks the owner.
     Unconfirmed,
+    /// Another copy of Tensile Studio connected with this same link, so the relay closed this one (4000 "replaced").
+    /// Not retried: two copies reconnecting would knock each other off every few seconds. The app can take it back.
+    Replaced,
     Stopped,
 }
 
@@ -100,6 +103,8 @@ async fn run(ctx: Ctx, mut ev_rx: mpsc::UnboundedReceiver<Value>, mut stop: watc
             End::Stopped => break,
             End::Unlinked => { set(Status::Unlinked); break; }
             End::Unconfirmed => { set(Status::Unconfirmed); break; }
+            // Stays Replaced (not Stopped) so the app can say why it stopped serving.
+            End::Replaced => { set(Status::Replaced); return; }
             End::PlanInactive => { set(Status::PlanInactive); 300 }
             End::Lost(why, was_online) => {
                 if was_online { backoff = 2; }
@@ -118,7 +123,7 @@ async fn run(ctx: Ctx, mut ev_rx: mpsc::UnboundedReceiver<Value>, mut stop: watc
 }
 
 #[derive(Debug, PartialEq)]
-enum End { Stopped, Unlinked, Unconfirmed, PlanInactive, Lost(String, bool) }
+enum End { Stopped, Unlinked, Unconfirmed, PlanInactive, Replaced, Lost(String, bool) }
 
 /// The relay refused the connection with an HTTP status (and maybe a JSON body with a `code`).
 fn refused(status: u16, body: Option<&[u8]>) -> End {
@@ -213,6 +218,8 @@ async fn session(ctx: &Ctx, ev_rx: &mut mpsc::UnboundedReceiver<Value>, stop: &m
                             (4003, "unlinked") => End::Unlinked,
                             (4003, "plan_inactive") => End::PlanInactive,
                             (4003, "unconfirmed") => End::Unconfirmed,
+                            // Another copy of Tensile with this link connected (the relay keeps one Mac per link).
+                            (4000, "replaced") => End::Replaced,
                             _ => End::Lost(format!("closed ({code})"), true),
                         };
                     }
@@ -437,6 +444,37 @@ mod tests {
         assert!(!seen.contains(&Status::Online));
         tokio::time::sleep(Duration::from_millis(2500)).await;
         assert_eq!(accepts.load(Ordering::SeqCst), 1, "no retry while unconfirmed");
+        drop(host);
+    }
+
+    /// The relay closes the connection 4000 "replaced": another copy of Tensile Studio connected with the same link.
+    /// This copy stops instead of reconnecting, or the two would take turns kicking each other off every few seconds.
+    #[tokio::test]
+    async fn a_replaced_connection_stops_instead_of_fighting_back() {
+        use futures_util::SinkExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        crate::cloud::tests::use_server(&format!("http://{}", l.local_addr().unwrap()));
+        let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let a2 = accepts.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = l.accept().await else { return };
+                a2.fetch_add(1, Ordering::SeqCst);
+                let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { continue };
+                let frame = tungstenite::protocol::CloseFrame { code: 4000.into(), reason: "replaced".into() };
+                let _ = ws.send(Message::Close(Some(frame))).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (app_tx, _app_rx) = mpsc::unbounded_channel();
+        let host = spawn(&tokio::runtime::Handle::current(), opts(false), app_tx, move |s| { let _ = tx.send(s); });
+        let mut seen = vec![];
+        let _ = tokio::time::timeout(Duration::from_secs(5), async { while let Some(s) = rx.recv().await { let end = s == Status::Replaced; seen.push(s); if end { break; } } }).await;
+        assert!(seen.contains(&Status::Replaced), "{seen:?}");
+        tokio::time::sleep(Duration::from_millis(3000)).await;
+        assert_eq!(accepts.load(Ordering::SeqCst), 1, "a replaced Mac must not reconnect on its own");
+        assert_eq!(host.status(), Status::Replaced);
         drop(host);
     }
 

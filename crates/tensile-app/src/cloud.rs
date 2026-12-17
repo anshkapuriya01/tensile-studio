@@ -124,7 +124,9 @@ impl State {
             return;
         }
         // A connection refused for the plan waits minutes before trying again; now that the plan is active, start afresh.
-        if self.cloud.host.as_ref().is_some_and(|h| !matches!(h.status(), Status::Stopped | Status::Unlinked | Status::Unconfirmed | Status::PlanInactive)) { return; }
+        // A copy that another copy of Tensile replaced takes the link back only here, when the user asks (⟳, opening
+        // Cloud), so two copies never fight over it on their own.
+        if self.cloud.host.as_ref().is_some_and(|h| !matches!(h.status(), Status::Stopped | Status::Unlinked | Status::Unconfirmed | Status::PlanInactive | Status::Replaced)) { return; }
         if let Some(old) = self.cloud.host.take() { old.stop(); }
         let (Some(token), Some(acc)) = (self.cloud.token.clone(), self.cloud.account.clone()) else { return };
         let bg = self.bg.clone();
@@ -509,6 +511,7 @@ pub fn status_line(s: &State) -> (String, egui_color::Kind) {
         Some(Status::PlanInactive) => ("The plan isn't active".into(), Warn),
         Some(Status::Unlinked) => ("Unlinked".into(), Bad),
         Some(Status::Unconfirmed) => ("Waiting for you to allow this link".into(), Warn),
+        Some(Status::Replaced) => ("Paused: another copy of Tensile Studio is using this link. Quit it, then press ⟳".into(), Warn),
         Some(Status::Stopped) => ("Stopped".into(), Muted),
     }
 }
