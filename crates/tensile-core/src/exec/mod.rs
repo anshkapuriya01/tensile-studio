@@ -201,7 +201,7 @@ pub fn dev_tools_allowed_bash() -> Vec<String> { DEV_COMMANDS.iter().map(|c| for
 
 /// Claude Code allow-list for "Edit workspace" (DevTools.claudeAllowed).
 pub fn dev_tools_allowed() -> Vec<String> {
-    ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "TodoWrite", "Task", "WebFetch", "WebSearch"]
+    ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "TodoWrite", "Task", "WebFetch", "WebSearch", "Skill"]
         .iter().map(|s| s.to_string())
         .chain(dev_tools_allowed_bash())
         .collect()

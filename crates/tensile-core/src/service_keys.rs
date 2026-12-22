@@ -62,7 +62,8 @@ pub fn cloud_providers() -> Vec<CloudProvider> {
     use Backend::*;
     vec![
         cp("anthropic", "Anthropic", Anthropic, "https://api.anthropic.com", "ANTHROPIC_API_KEY", "sk-ant-…",
-           vec!["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]),
+           // Only shown when the live /v1/models list can't be fetched.
+           vec!["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]),
         cp("openai", "OpenAI", OpenAiCompatible, "https://api.openai.com/v1", "OPENAI_API_KEY", "sk-…", vec![]),
         cp("gemini", "Google Gemini", Gemini, "https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY", "AIza…", vec![]),
         cp("openrouter", "OpenRouter", OpenAiCompatible, "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "sk-or-…", vec![]),

@@ -132,9 +132,32 @@ pub fn claude_args(req: &RunRequest) -> Vec<String> {
     if req.permission == PermissionMode::WorkspaceWrite {
         let dev = dev_tools_allowed();
         allowed = dev.iter().cloned().chain(allowed.into_iter().filter(|a| !dev.contains(a))).collect();
+        // Everything else (a command off that list, a path outside the project, a skill) asks the user through
+        // Tensile's permission card instead of being denied. (Only once the script is installed: Claude Code refuses
+        // to start with a prompt tool it can't reach.)
+        if crate::home::script_path(crate::home::APPROVE).is_file() {
+            args.extend(["--mcp-config".into(), claude_approval_config(req).to_string(), "--permission-prompt-tool".into(), CLAUDE_APPROVE_TOOL.into()]);
+        }
     }
     if !allowed.is_empty() && req.permission != PermissionMode::FullAuto { args.extend(["--allowedTools".into(), allowed.join(",")]); }
     args
+}
+
+/// The tool Claude Code asks when a tool call needs approval: `approve` on Tensile's MCP server (tensile_approve.py).
+pub const CLAUDE_APPROVE_TOOL: &str = "mcp__tensile__approve";
+/// How long the approval card waits for the user, in seconds (Claude Code waits for the MCP tool that long).
+pub const CLAUDE_APPROVE_WAIT: u32 = 900;
+
+/// `--mcp-config` for the approval server: Tensile's python and script, with the chat and agent the card names.
+pub fn claude_approval_config(req: &RunRequest) -> Value {
+    let mut env = serde_json::Map::new();
+    env.insert("TENSILE_HOME".into(), crate::paths::tensile_root().to_string_lossy().to_string().into());
+    env.insert("TENSILE_PERMISSION_TIMEOUT".into(), CLAUDE_APPROVE_WAIT.to_string().into());
+    for k in ["TENSILE_THREAD", "TENSILE_RUN_ID", "TENSILE_AGENT"] {
+        if let Some(v) = req.extra_env.get(k) { env.insert(k.into(), v.clone().into()); }
+    }
+    let script = crate::home::script_path(crate::home::APPROVE).to_string_lossy().to_string();
+    json!({"mcpServers": {"tensile": {"type": "stdio", "command": crate::home::python(), "args": [script], "env": env}}})
 }
 
 pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
@@ -142,7 +165,9 @@ pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> 
     let args = claude_args(req);
     let st = Arc::new(Mutex::new(ClaudeState { record_quota: true, ..Default::default() }));
     let (s2, r2, ctx) = (st.clone(), rec.clone(), CliCtx::of(req));
-    let result = stream(&bin, &args, req, rec, Some(req.prompt.clone()), &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")], move |line| {
+    // MCP_TOOL_TIMEOUT (ms): Claude Code waits for the approval tool while the user reads the permission card.
+    let mcp_wait = ((CLAUDE_APPROVE_WAIT + 60) * 1000).to_string();
+    let result = stream(&bin, &args, req, rec, Some(req.prompt.clone()), &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"), ("MCP_TOOL_TIMEOUT", &mcp_wait)], move |line| {
         if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx); }
     }).await;
     rec.close_open_tools("no result (interrupted or denied)");
@@ -1062,6 +1087,25 @@ mod tests {
         assert!(!ro.contains(&"--allowedTools".to_string()));
         let fa = claude_args(&req(PermissionMode::FullAuto));
         assert!(fa.contains(&"--dangerously-skip-permissions".to_string()) && !fa.contains(&"--allowedTools".to_string()));
+        // Edit workspace: anything Claude Code would have to ask about goes to Tensile's permission card.
+        crate::paths::testenv::home();
+        let approve = crate::home::script_path(crate::home::APPROVE);
+        if !approve.is_file() { std::fs::copy(crate::paths::resource("Scripts/tensile_approve.py").unwrap(), &approve).unwrap(); }
+        let mut w = req(PermissionMode::WorkspaceWrite);
+        w.extra_env.insert("TENSILE_THREAD".into(), "chat-1".into());
+        w.extra_env.insert("TENSILE_AGENT".into(), "Claude Opus 5.6".into());
+        w.extra_env.insert("TENSILE_RUN_TOKEN".into(), "never-in-args".into());
+        let wa = claude_args(&w);
+        let at = |k: &str| wa[wa.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert_eq!(at("--permission-prompt-tool"), "mcp__tensile__approve");
+        let cfg: Value = serde_json::from_str(&at("--mcp-config")).unwrap();
+        let srv = &cfg["mcpServers"]["tensile"];
+        assert!(srv["args"][0].as_str().unwrap().ends_with("/bin/tensile_approve.py"));
+        assert_eq!(srv["env"]["TENSILE_THREAD"], "chat-1");
+        assert_eq!(srv["env"]["TENSILE_AGENT"], "Claude Opus 5.6");
+        assert!(!wa.join(" ").contains("never-in-args"), "the run token never goes on the command line");
+        assert!(at("--allowedTools").contains(",Skill,"));
+        for other in [&ro, &fa] { assert!(!other.contains(&"--permission-prompt-tool".to_string())); }
     }
 
     #[test]

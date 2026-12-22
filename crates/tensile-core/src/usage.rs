@@ -299,11 +299,11 @@ fn iso(d: &DateTime<Utc>) -> String { d.to_rfc3339_opts(SecondsFormat::Secs, tru
 
 // MARK: - live limits (asked at launch, not only after a run)
 
-/// Claude Code's plan usage from Anthropic's OAuth usage endpoint (`/api/oauth/usage`, the numbers Claude Code's own
-/// /usage shows). The sign-in token is read from the Keychain item Claude Code keeps ("Claude Code-credentials")
-/// through /usr/bin/security, the tool Claude Code itself stores it with, so macOS doesn't prompt. The token is used for
-/// this one request only and never stored or logged.
-pub fn claude_live() -> Option<CliQuota> {
+/// Claude Code's sign-in token from the Keychain item it keeps ("Claude Code-credentials"), read through
+/// /usr/bin/security (the tool Claude Code itself stores it with, so macOS doesn't prompt), with the plan name. None when
+/// Claude Code isn't signed in with an account or the token has expired (Claude Code refreshes it on its next run;
+/// Tensile never does). The token is only used for the request at hand, never stored or logged. Blocking.
+pub fn claude_oauth_token() -> Option<(String, Option<String>)> {
     crate::shell::which("claude")?;
     let out = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
         .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
@@ -312,7 +312,13 @@ pub fn claude_live() -> Option<CliQuota> {
     let oauth = cred.get("claudeAiOauth")?;
     let token = oauth.get("accessToken")?.as_str()?.to_string();
     if let Some(exp) = num(oauth.get("expiresAt")) { if exp / 1000.0 < Utc::now().timestamp() as f64 { return None; } }
-    let plan = oauth.get("subscriptionType").and_then(|v| v.as_str()).map(capitalized);
+    Some((token, oauth.get("subscriptionType").and_then(|v| v.as_str()).map(capitalized)))
+}
+
+/// Claude Code's plan usage from Anthropic's OAuth usage endpoint (`/api/oauth/usage`, the numbers Claude Code's own
+/// /usage shows), with the sign-in token from `claude_oauth_token`.
+pub fn claude_live() -> Option<CliQuota> {
+    let (token, plan) = claude_oauth_token()?;
     let body = std::thread::spawn(move || -> Option<Value> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
         rt.block_on(async move {
@@ -341,9 +347,15 @@ pub fn claude_quota_from_oauth_usage(v: &Value, plan: Option<String>, now: DateT
     Some(CliQuota { id: "claude-code".into(), family: "Claude Code".into(), plan, windows, status: Some(if full { "rejected" } else { "allowed" }.into()), updated_at: now })
 }
 
-/// Codex's limits from `codex app-server` (JSON-RPC over stdio: initialize, then `account/rateLimits/read`), the same
-/// numbers its /status shows. Gives up after 15 s.
+/// Codex's limits from `codex app-server` (`account/rateLimits/read`), the same numbers its /status shows.
 pub fn codex_live() -> Option<CliQuota> {
+    let reply = codex_rpc("account/rateLimits/read", Value::Null, 15.0)?;
+    codex_quota_from_app_server(reply.get("result")?, Utc::now())
+}
+
+/// One request to `codex app-server` (JSON-RPC over stdio: initialize, initialized, then `method`); the whole reply
+/// (`result` or `error`), or None when Codex is missing or doesn't answer within `timeout_secs`. Blocking.
+pub fn codex_rpc(method: &str, params: Value, timeout_secs: f64) -> Option<Value> {
     use std::io::{BufRead, BufReader, Write};
     let bin = crate::shell::which("codex")?;
     let mut child = std::process::Command::new(bin).arg("app-server")
@@ -360,13 +372,13 @@ pub fn codex_live() -> Option<CliQuota> {
     let msgs = [
         serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "tensile-studio", "title": "Tensile Studio", "version": env!("CARGO_PKG_VERSION")}}}),
         serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
-        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": null}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}),
     ];
     for m in msgs { if writeln!(stdin, "{m}").is_err() { break; } }
-    let reply = rx.recv_timeout(std::time::Duration::from_secs(15)).ok();
+    let reply = rx.recv_timeout(std::time::Duration::from_secs_f64(timeout_secs)).ok();
     let _ = child.kill();
     let _ = child.wait();
-    codex_quota_from_app_server(reply?.get("result")?, Utc::now())
+    reply
 }
 
 /// `account/rateLimits/read` result: `{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":43200,"resetsAt":…},

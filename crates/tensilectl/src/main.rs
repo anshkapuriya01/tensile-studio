@@ -23,7 +23,8 @@ const USAGE: &str = "usage:
   tensilectl usage-series hours|days|months                  (the Library > Usage chart's buckets)
   tensilectl transcribe <audio-or-video>                     (speech to text for attachments: local Whisper, else Groq/OpenAI)
   tensilectl runtimes
-  tensilectl permissions [browser|computer] [ask|allow|deny]
+  tensilectl permissions [browser|computer|command] [ask|allow|deny]
+  tensilectl permissions watch                               (answer permission requests from Terminal; y/c/n per request)
   tensilectl git <workspace-dir>
   tensilectl runs <workspace-dir>
   tensilectl suggest <prompt>
@@ -300,12 +301,15 @@ async fn discover() {
         }
         println!("\n{}", kind.title().to_uppercase());
         for a in group {
+            // The name the app shows, and the model passed to the agent when it differs from the row id.
+            let model = if a.id.ends_with(&format!(":{}", a.model)) { String::new() } else { format!(" → {}", a.model) };
             println!(
-                "  {} {} {} {}",
+                "  {} {} {} {}{}",
                 if a.available { "●" } else { "○" },
                 pad(&a.id, 52),
+                pad(&format!("{}{model}", a.name), 44),
                 a.status_note.as_deref().unwrap_or(""),
-                a.detail.as_ref().map(|d| format!("· {d}")).unwrap_or_default()
+                a.detail.as_ref().map(|d| format!(" · {d}")).unwrap_or_default()
             );
         }
     }
@@ -365,6 +369,11 @@ async fn ask(pos: &[String]) {
     req.allowed_tools = if native { tensile_core::attachments::agent_tools(&atts) } else { vec![] };
     req.extra_read_dirs = if native { readable_dirs() } else { vec![] };
     req.extra_env = tensile_core::service_keys::environment(Some(&settings.image_model));
+    // As the app does: permission cards name the agent and chat (answer them with `tensilectl permissions watch`).
+    let run_id = rec.snapshot().id;
+    req.extra_env.insert("TENSILE_RUN_ID".into(), run_id.clone());
+    req.extra_env.insert("TENSILE_THREAD".into(), run_id);
+    req.extra_env.insert("TENSILE_AGENT".into(), agent.short_name());
     if !native {
         req.images = tensile_core::attachments::image_parts(&atts);
     }
@@ -644,7 +653,8 @@ async fn runtimes() {
 
 fn permissions(pos: &[String]) {
     use tensile_core::permissions::{self as p, ControlKind, ControlPolicy};
-    let kind = |s: &str| match s { "browser" => Some(ControlKind::Browser), "computer" => Some(ControlKind::Computer), _ => None };
+    if pos.get(1).map(String::as_str) == Some("watch") { return permissions_watch(); }
+    let kind = |s: &str| match s { "browser" => Some(ControlKind::Browser), "computer" => Some(ControlKind::Computer), "command" => Some(ControlKind::Command), _ => None };
     let policy = |s: &str| match s { "ask" => Some(ControlPolicy::Ask), "allow" => Some(ControlPolicy::Allow), "deny" => Some(ControlPolicy::Deny), _ => None };
     let policy_raw = |c: ControlPolicy| match c { ControlPolicy::Ask => "ask", ControlPolicy::Allow => "allow", ControlPolicy::Deny => "deny" };
     if pos.len() >= 3 {
@@ -657,6 +667,40 @@ fn permissions(pos: &[String]) {
     let g = p::grants();
     if !g.is_empty() {
         println!("allowed for {} chat(s): {}", g.len(), g.iter().map(|(k, t)| format!("{} {t}", k.raw())).collect::<Vec<_>>().join(", "));
+    }
+}
+
+/// `tensilectl permissions watch`: answers permission requests from Terminal while Tensile Studio is closed (or for
+/// headless runs). Each request is printed; type y (allow once), c (allow for this chat) or n (deny). Allowed command
+/// requests from tensile_run.py run here, as they would in the app. Ends at end of input.
+fn permissions_watch() {
+    use std::io::BufRead;
+    use tensile_core::permissions::{self as p, ControlDecision};
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || { for l in std::io::stdin().lock().lines().map_while(Result::ok) { if tx.send(l).is_err() { break; } } });
+    let mut answered = std::collections::HashSet::new();
+    let mut beat = std::time::Instant::now() - std::time::Duration::from_secs(10);
+    println!("Answering permission requests (y = allow once, c = allow for this chat, n = deny).");
+    loop {
+        if beat.elapsed().as_secs() >= 3 { p::heartbeat(); beat = std::time::Instant::now(); }
+        if let Some(r) = p::pending().into_iter().find(|r| !answered.contains(&r.id)) {
+            println!("\n{} wants {} ({}):\n{}", r.agent.as_deref().unwrap_or("An agent"), r.kind.title().to_lowercase(), r.workspace.as_deref().unwrap_or("-"), r.what);
+            print!("allow? [y/c/n] ");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let line = loop {
+                match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                    Ok(l) => break Some(l),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => p::heartbeat(),
+                    Err(_) => break None,
+                }
+            };
+            let Some(line) = line else { p::app_stopped(); return };
+            let d = match line.trim() { "y" | "yes" | "once" => ControlDecision::Once, "c" | "chat" => ControlDecision::Thread, _ => ControlDecision::Deny };
+            println!("{}", d.raw());
+            p::answer(&r, d);
+            answered.insert(r.id);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
 }
 

@@ -25,6 +25,9 @@ pub const CLIS: [CliDef; 6] = [
     CliDef { id: "grok-build", family: "Grok Build", binary: "grok", backend: Backend::GrokBuild, install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
 ];
 
+/// Claude Code's `--model` aliases for the latest model of each family (alias, family name).
+pub const CLAUDE_CODE_ALIASES: [(&str, &str); 4] = [("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+
 pub const LM_STUDIO_BASE: &str = "http://127.0.0.1:1234/v1";
 pub const OLLAMA_BASE: &str = "http://127.0.0.1:11434";
 
@@ -88,42 +91,167 @@ pub async fn cli_agents(def: &CliDef) -> Vec<AgentDescriptor> {
     };
     let v = shell::capture(&bin, &["--version"], None, 10.0).await;
     let version = first_line(if v.stdout.trim().is_empty() { &v.stderr } else { &v.stdout });
-    let mut models: Vec<(String, String)> = vec![("default".into(), format!("{} (default model)", def.family))];
+    // (row key, the model passed to the CLI, display name). The key is the row id after "<cli>:" and is what settings
+    // remember; for most CLIs it is the model itself.
+    let same = |(m, n): (String, String)| (m.clone(), m, n);
+    let mut models: Vec<(String, String, String)> = vec![("default".into(), "default".into(), format!("{} (default model)", def.family))];
     match def.backend {
-        Backend::ClaudeCode => models.extend([("claude-opus-5-5", "Claude Opus 5.5"), ("claude-sonnet-5-5", "Claude Sonnet 5.5"), ("claude-haiku-5-5", "Claude Haiku 5.5")]
-            .iter().map(|(a, b)| (a.to_string(), b.to_string()))),
-        Backend::Codex => {
-            models.extend(codex_models());
-        }
+        Backend::ClaudeCode => models.extend(claude_code_models().await),
+        Backend::Codex => models.extend(tokio::task::spawn_blocking(codex_models_live).await.unwrap_or_default().into_iter().map(same)),
         Backend::Antigravity => {
-            static ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9._-]*[a-z0-9]").unwrap());
-            let r = shell::capture(&bin, &["models"], None, 15.0).await;
-            for line in r.stdout.lines() {
-                if let Some(m) = ID.find(line.trim()) {
-                    let id = m.as_str();
-                    if id.contains('-') || id.contains('.') { models.push((id.into(), id.into())); }
-                }
-            }
+            let r = shell::capture(&bin, &["models"], None, 20.0).await;
+            models.extend(parse_agy_models(&r.stdout).into_iter().map(same));
         }
         Backend::Opencode => {
             static ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\w.-]+/[\w.:@-]+$").unwrap());
             let r = shell::capture(&bin, &["models"], None, 20.0).await;
-            models.extend(r.stdout.lines().map(str::trim).filter(|l| ID.is_match(l)).take(40).map(|l| (l.to_string(), l.to_string())));
+            models.extend(r.stdout.lines().map(str::trim).filter(|l| ID.is_match(l)).take(40).map(|l| (l.to_string(), l.to_string(), l.to_string())));
+        }
+        Backend::GeminiCli => {
+            let r = shell::capture(&bin, &["models", "-o", "json"], None, 30.0).await;
+            models.extend(parse_gemini_cli_models(&r.stdout).into_iter().map(same));
         }
         Backend::GrokBuild => {
             // Every model the signed-in account offers, uncapped: with a cursor.com login that is Cursor's catalogue.
             let r = shell::capture(&bin, &["models"], None, 30.0).await;
-            models.extend(crate::exec::grok::parse_models(&r.stdout));
+            models.extend(crate::exec::grok::parse_models(&r.stdout).into_iter().map(same));
         }
         _ => {}
     }
     let mut seen = HashSet::new();
-    models.into_iter().filter(|m| seen.insert(m.0.clone())).map(|(id, name)| {
-        let mut a = AgentDescriptor::new(&format!("{}:{id}", def.id), &name, def.family, AgentKind::CliAgent, def.backend, &id, def.id);
+    models.into_iter().filter(|m| seen.insert(m.0.clone())).map(|(key, model, name)| {
+        let mut a = AgentDescriptor::new(&format!("{}:{key}", def.id), &name, def.family, AgentKind::CliAgent, def.backend, &model, def.id);
         a.binary = Some(bin.clone());
         a.status_note = version.clone();
         a
     }).collect()
+}
+
+// MARK: model lists (live, so new releases show up without a Tensile update)
+
+/// Claude Code's rows: the newest model of each Claude family (Fable, Opus, Sonnet, Haiku, and any family Anthropic
+/// adds), with its real version ("Claude Opus 5.6"). Asked live from Anthropic's model list with Claude Code's own
+/// sign-in, else the Anthropic key saved in Tensile; the last list is cached for offline launches. Rows are keyed by the
+/// family alias (`claude-code:opus`), so a saved choice moves to the next version when it comes out. With no list at
+/// all, the aliases run as they are (Claude Code resolves them).
+pub async fn claude_code_models() -> Vec<(String, String, String)> {
+    let cache = crate::paths::cache_dir().join("claude-models.json");
+    let live = fetch_claude_models().await;
+    let list = match live {
+        Some(l) if !l.is_empty() => {
+            if let Ok(data) = serde_json::to_vec_pretty(&l) { let _ = std::fs::create_dir_all(crate::paths::cache_dir()); let _ = std::fs::write(&cache, data); }
+            l
+        }
+        _ => std::fs::read(&cache).ok().and_then(|d| serde_json::from_slice::<Vec<ClaudeModel>>(&d).ok()).unwrap_or_default(),
+    };
+    let rows = latest_claude_per_family(&list);
+    if !rows.is_empty() { return rows; }
+    CLAUDE_CODE_ALIASES.iter().map(|(a, b)| (a.to_string(), a.to_string(), format!("Claude {b} (newest)"))).collect()
+}
+
+/// One entry of Anthropic's `/v1/models` list.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ClaudeModel { pub id: String, #[serde(default)] pub display_name: String, #[serde(default)] pub created_at: String }
+
+async fn fetch_claude_models() -> Option<Vec<ClaudeModel>> {
+    let url = "https://api.anthropic.com/v1/models?limit=100";
+    let version = crate::exec::http::ANTHROPIC_VERSION;
+    let token = tokio::task::spawn_blocking(crate::usage::claude_oauth_token).await.ok().flatten();
+    let res = match token {
+        Some((t, _)) => {
+            let bearer = format!("Bearer {t}");
+            crate::exec::http::get_json(url, &[("authorization", &bearer), ("anthropic-beta", "oauth-2025-04-20"), ("anthropic-version", version)], 8.0).await
+        }
+        None => {
+            let key = tokio::task::spawn_blocking(|| crate::service_keys::api_key("anthropic")).await.ok().flatten()?;
+            crate::exec::http::get_json(url, &[("x-api-key", &key), ("anthropic-version", version)], 8.0).await
+        }
+    };
+    let v = res.ok()?;
+    Some(j::arr(&v, "data").iter().filter_map(|m| {
+        let id = j::s(m, "id")?.to_string();
+        Some(ClaudeModel { display_name: j::s(m, "display_name").unwrap_or(&id).to_string(), created_at: j::s(m, "created_at").unwrap_or("").to_string(), id })
+    }).collect())
+}
+
+/// (family alias, model id, display name) for the newest model of each family, families in Claude Code's alias order
+/// first, then any new ones. Newest = latest `created_at`, then the higher version in the id.
+pub fn latest_claude_per_family(list: &[ClaudeModel]) -> Vec<(String, String, String)> {
+    let mut best: std::collections::BTreeMap<String, &ClaudeModel> = Default::default();
+    for m in list {
+        let mut parts = m.id.split('-');
+        if parts.next() != Some("claude") { continue; }
+        let Some(family) = parts.next().filter(|f| f.chars().all(|c| c.is_ascii_lowercase()) && !f.is_empty()) else { continue };
+        let newer = |old: &ClaudeModel| m.created_at.cmp(&old.created_at).then_with(|| natural_cmp(&m.id, &old.id)) == std::cmp::Ordering::Greater;
+        match best.get(family) { Some(old) if !newer(old) => {} _ => { best.insert(family.to_string(), m); } }
+    }
+    let rank = |f: &str| CLAUDE_CODE_ALIASES.iter().position(|(a, _)| *a == f).unwrap_or(usize::MAX);
+    let mut rows: Vec<(String, String, String)> = best.into_iter().map(|(f, m)| {
+        let name = if m.display_name.trim().is_empty() { m.id.clone() } else { m.display_name.clone() };
+        (f, m.id.clone(), name)
+    }).collect();
+    rows.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0)));
+    rows
+}
+
+/// (slug, display name) of the models Codex offers this account right now (`codex app-server` → `model/list`), else
+/// from the catalogue Codex caches in ~/.codex. Blocking.
+pub fn codex_models_live() -> Vec<(String, String)> {
+    let live: Vec<(String, String)> = crate::usage::codex_rpc("model/list", serde_json::json!({}), 15.0)
+        .and_then(|r| r.get("result").cloned())
+        .map(|r| j::arr(&r, "data").iter().filter(|m| j::b(m, "hidden") != Some(true)).filter_map(|m| {
+            let slug = j::s(m, "model").or_else(|| j::s(m, "id"))?;
+            Some((slug.to_string(), j::s(m, "displayName").unwrap_or(slug).to_string()))
+        }).collect())
+        .unwrap_or_default();
+    if live.is_empty() { codex_models() } else { live }
+}
+
+/// `agy models`: `<id>\t<display name>` lines after "Fetching available models...". The display name drops the
+/// version in the id ("gemini-4-hydrogen-high" → "Gemini Hydrogen (High)"), so it is put back: "Gemini 4 Hydrogen (High)".
+pub fn parse_agy_models(out: &str) -> Vec<(String, String)> {
+    static ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9._-]*[a-z0-9]$").unwrap());
+    out.lines().filter_map(|line| {
+        let mut cols = line.trim().splitn(2, '\t');
+        let id = cols.next()?.trim();
+        if !ID.is_match(id) || !(id.contains('-') || id.contains('.')) { return None; }
+        let name = cols.next().map(str::trim).filter(|n| !n.is_empty()).map(|n| with_version(n, id)).unwrap_or_else(|| id.to_string());
+        Some((id.to_string(), name))
+    }).collect()
+}
+
+/// `name` with the version numbers of `id` inserted after its first word when the name leaves them out.
+pub fn with_version(name: &str, id: &str) -> String {
+    let nums: Vec<&str> = id.split(['-', '_']).filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit() || c == '.')).collect();
+    if nums.is_empty() || nums.iter().all(|n| name.contains(n)) { return name.to_string(); }
+    match name.split_once(' ') {
+        Some((first, rest)) => format!("{first} {} {rest}", nums.join(".")),
+        None => format!("{name} {}", nums.join(".")),
+    }
+}
+
+/// `gemini models -o json`: `[{"id", "displayName", "description"}]`. Ids get readable names with their version
+/// ("gemini-3.5-flash" → "Gemini 3.5 Flash"); "auto" names the models it picks between.
+pub fn parse_gemini_cli_models(out: &str) -> Vec<(String, String)> {
+    let start = out.find('[').unwrap_or(0);
+    let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&out[start..]) else { return vec![] };
+    arr.iter().filter_map(|m| {
+        let id = j::s(m, "id").or_else(|| j::s(m, "modelId"))?.to_string();
+        let shown = j::s(m, "displayName").unwrap_or(&id);
+        let name = if id == "auto" {
+            let picks = j::s(m, "description").and_then(|d| d.split_once(':')).map(|(_, l)| l.split(',').map(|x| pretty_model_id(x.trim())).collect::<Vec<_>>().join(" / "));
+            match picks { Some(p) if !p.is_empty() => format!("Gemini Auto ({p})"), _ => "Gemini Auto".into() }
+        } else if shown == id { pretty_model_id(&id) } else { shown.to_string() };
+        Some((id, name))
+    }).collect()
+}
+
+/// "gemini-3.1-flash-lite" → "Gemini 3.1 Flash Lite".
+pub fn pretty_model_id(id: &str) -> String {
+    id.split('-').filter(|p| !p.is_empty()).map(|p| {
+        let mut c = p.chars();
+        match c.next() { Some(f) if f.is_ascii_alphabetic() => f.to_ascii_uppercase().to_string() + c.as_str(), _ => p.to_string() }
+    }).collect::<Vec<_>>().join(" ")
 }
 
 /// (slug, display name) of the models Codex offers this account, from the catalogue it caches in ~/.codex.
@@ -389,20 +517,25 @@ static SKIP_MODELS: Lazy<Regex> = Lazy::new(|| Regex::new("(?i)embed|whisper|tts
 
 pub async fn cloud(p: &CloudProvider) -> Vec<AgentDescriptor> {
     let Some(key) = crate::service_keys::api_key(p.id) else { return vec![] };
+    // (model id, display name): the provider's own names where it gives them ("Claude Opus 5.6"), else the id.
+    let named = |v: &Value, list: &str, id_key: &str, name_key: &str| -> Vec<(String, String)> {
+        j::arr(v, list).iter().filter_map(|m| { let id = j::s(m, id_key)?; Some((id.to_string(), j::s(m, name_key).unwrap_or(id).to_string())) }).collect()
+    };
     let res = match p.backend {
         Backend::Anthropic => crate::exec::http::get_json(&format!("{}/v1/models?limit=100", p.base_url),
             &[("x-api-key", &key), ("anthropic-version", crate::exec::http::ANTHROPIC_VERSION)], 6.0).await
-            .map(|v| j::arr(&v, "data").iter().filter_map(|m| j::s(m, "id").map(String::from)).collect::<Vec<_>>()),
+            .map(|v| named(&v, "data", "id", "display_name")),
         Backend::Gemini => crate::exec::http::get_json(&format!("{}/models?pageSize=200", p.base_url), &[("x-goog-api-key", &key)], 6.0).await
             .map(|v| j::arr(&v, "models").iter().filter(|m| j::strs(m, "supportedGenerationMethods").iter().any(|s| s == "generateContent"))
-                .filter_map(|m| j::s(m, "name").map(|n| n.replace("models/", ""))).filter(|n| n.contains("gemini") || n.contains("gemma")).collect()),
+                .filter_map(|m| { let id = j::s(m, "name")?.replace("models/", ""); Some((id.clone(), j::s(m, "displayName").map(String::from).unwrap_or(id))) })
+                .filter(|(n, _)| n.contains("gemini") || n.contains("gemma")).collect()),
         _ => crate::exec::http::get_json(&format!("{}/models", p.base_url), &[("authorization", &format!("Bearer {key}"))], 6.0).await
-            .map(|v| j::arr(&v, "data").iter().filter_map(|m| j::s(m, "id").map(String::from)).filter(|id| !SKIP_MODELS.is_match(id)).collect()),
+            .map(|v| j::arr(&v, "data").iter().filter_map(|m| j::s(m, "id").map(|id| (id.to_string(), id.to_string()))).filter(|(id, _)| !SKIP_MODELS.is_match(id)).collect()),
     };
     let mut ids = res.unwrap_or_default();
-    if ids.is_empty() { ids = p.default_models.iter().map(|s| s.to_string()).collect(); }
-    ids.into_iter().take(200).map(|m| {
-        let mut a = AgentDescriptor::new(&format!("{}:{m}", p.id), &m, p.name, AgentKind::Cloud, p.backend, &m, p.id);
+    if ids.is_empty() { ids = p.default_models.iter().map(|s| (s.to_string(), s.to_string())).collect(); }
+    ids.into_iter().take(200).map(|(m, name)| {
+        let mut a = AgentDescriptor::new(&format!("{}:{m}", p.id), &name, p.name, AgentKind::Cloud, p.backend, &m, p.id);
         a.base_url = Some(p.base_url.into());
         a.status_note = Some("Your API key".into());
         a
@@ -412,6 +545,50 @@ pub async fn cloud(p: &CloudProvider) -> Vec<AgentDescriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newest_claude_of_each_family_with_its_version() {
+        let m = |id: &str, name: &str, at: &str| ClaudeModel { id: id.into(), display_name: name.into(), created_at: at.into() };
+        // Anthropic's list as it was on 22 Dec 2026, plus a made-up future family and a dated id.
+        let list = vec![
+            m("claude-sonnet-5-6", "Claude Sonnet 5.6", "2026-12-21T00:00:00Z"), m("claude-opus-5-6", "Claude Opus 5.6", "2026-12-21T00:00:00Z"),
+            m("claude-fable-5-2", "Claude Fable 5.2", "2026-11-09T18:30:00Z"), m("claude-haiku-5-5", "Claude Haiku 5.5", "2026-10-07T18:00:00Z"),
+            m("claude-sonnet-5-5", "Claude Sonnet 5.5", "2026-09-28T00:00:00Z"), m("claude-opus-5-5", "Claude Opus 5.5", "2026-09-21T16:24:00Z"),
+            m("claude-opus-4-5-20251101", "Claude Opus 4.5", "2025-11-24T00:00:00Z"), m("claude-haiku-4-5-20251001", "Claude Haiku 4.5", "2025-10-15T00:00:00Z"),
+            m("claude-lyric-1", "Claude Lyric 1", "2026-12-01T00:00:00Z"), m("not-a-claude", "x", "2027-01-01T00:00:00Z"),
+        ];
+        let rows = latest_claude_per_family(&list);
+        assert_eq!(rows, vec![
+            ("fable".to_string(), "claude-fable-5-2".to_string(), "Claude Fable 5.2".to_string()),
+            ("opus".into(), "claude-opus-5-6".into(), "Claude Opus 5.6".into()),
+            ("sonnet".into(), "claude-sonnet-5-6".into(), "Claude Sonnet 5.6".into()),
+            ("haiku".into(), "claude-haiku-5-5".into(), "Claude Haiku 5.5".into()),
+            ("lyric".into(), "claude-lyric-1".into(), "Claude Lyric 1".into()),
+        ]);
+        // A newer release replaces the row's model and name; the row key (what settings remember) stays.
+        let mut next = list.clone();
+        next.push(m("claude-opus-5-7", "Claude Opus 5.7", "2027-02-01T00:00:00Z"));
+        let opus = latest_claude_per_family(&next).into_iter().find(|r| r.0 == "opus").unwrap();
+        assert_eq!((opus.1.as_str(), opus.2.as_str()), ("claude-opus-5-7", "Claude Opus 5.7"));
+        // Same day: the higher version wins whatever the list order.
+        let same_day = vec![m("claude-opus-5-10", "Claude Opus 5.10", "2027-01-01"), m("claude-opus-5-9", "Claude Opus 5.9", "2027-01-01")];
+        assert_eq!(latest_claude_per_family(&same_day)[0].1, "claude-opus-5-10");
+    }
+
+    #[test]
+    fn agy_gemini_cli_and_names_keep_their_versions() {
+        let agy = "Fetching available models...\ngemini-helium-high\tGemini Helium (High)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)\n\n";
+        assert_eq!(parse_agy_models(agy), vec![("gemini-helium-high".to_string(), "Gemini Helium (High)".to_string()),
+                                               ("gemini-4-hydrogen-low".into(), "Gemini 4 Hydrogen (Low)".into())]);
+        assert_eq!(with_version("GPT-6-Luna", "gpt-6-luna"), "GPT-6-Luna");
+        let gem = r#"Loaded cached credentials.
+[{"modelId":"auto","id":"auto","displayName":"Auto","description":"Let Gemini CLI decide the best model for the task: gemini-2.5-pro, gemini-3.5-flash"},
+ {"id":"gemini-3.5-flash","displayName":"gemini-3.5-flash","description":""},{"id":"gemini-3.1-flash-lite","displayName":"gemini-3.1-flash-lite"}]"#;
+        assert_eq!(parse_gemini_cli_models(gem), vec![
+            ("auto".to_string(), "Gemini Auto (Gemini 2.5 Pro / Gemini 3.5 Flash)".to_string()),
+            ("gemini-3.5-flash".into(), "Gemini 3.5 Flash".into()), ("gemini-3.1-flash-lite".into(), "Gemini 3.1 Flash Lite".into())]);
+        assert!(parse_gemini_cli_models("not json").is_empty());
+    }
 
     #[test]
     fn natural_order() {
@@ -488,7 +665,7 @@ mod tests {
                 None => assert!(rows.len() == 1 && !rows[0].available, "{} not installed", def.id),
             }
         }
-        if shell::which("claude").is_some() { assert!(all.iter().any(|a| a.id == "claude-code:claude-sonnet-5-5")); }
+        if shell::which("claude").is_some() { assert!(all.iter().any(|a| a.id == "claude-code:sonnet")); }
         assert!(all.iter().any(|a| a.id == "apple:system" && !a.available));
         // CLI agents come first, cloud last; ids are unique.
         let kinds: Vec<usize> = all.iter().map(|a| kind_order(a.kind)).collect();

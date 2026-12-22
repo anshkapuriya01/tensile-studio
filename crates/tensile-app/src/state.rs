@@ -174,6 +174,9 @@ pub struct State {
 
     pub agents: Vec<AgentDescriptor>,
     pub discovering: bool,
+    /// When the agent and model list was last found: it is looked up again on focus after 30 minutes, so newly
+    /// released models show up without a restart.
+    pub agents_found_at: Option<Instant>,
     pub skills: Vec<Skill>,
     pub skill_cat: HashMap<String, SkillCategory>,
 
@@ -298,7 +301,7 @@ impl State {
         let settings = StudioSettings::load_any();
         let mut s = State {
             bg, rx, saved_settings: settings.clone(), settings, section: Section::Home, workspace: None,
-            agents: vec![], discovering: false, skills: vec![], skill_cat: HashMap::new(),
+            agents: vec![], discovering: false, agents_found_at: None, skills: vec![], skill_cat: HashMap::new(),
             runs: vec![], runs_version: 1, threads_cache: (0, vec![]), recorders: HashMap::new(), cancels: HashMap::new(),
             selected_run: None, selected_thread: None, correction: None, dev: HashMap::new(),
             composer: String::new(), composer_attachments: vec![], actor_id: None, composer_new_project: false,
@@ -558,6 +561,7 @@ impl State {
             tc::discovery::discover_all(&settings).await
         }, |s, r| {
             s.discovering = false;
+            s.agents_found_at = Some(Instant::now());
             match r { Some(a) => { s.agents = a; s.assessments = None; s.sug.invalidate(); } None => s.toast("Agent discovery isn't available yet (tensile-core discovery).", true) }
         });
     }
@@ -924,9 +928,13 @@ impl State {
         if agent.backend == Backend::Codex { req.image_files = l.attachments.iter().filter(|a| a.kind == AttachmentKind::Image).map(|a| a.path.clone()).collect(); }
         req.resume_session_id = l.resume.clone();
         let mut env = l.extra_env.clone();
+        let thread = l.thread_id.clone().unwrap_or_else(|| id.clone());
+        // Proves to the permission gate that a command request comes from this live run of this chat.
+        let run_token = g("permissions::new_run_token", || tc::permissions::new_run_token(&thread));
         env.insert("TENSILE_RUN_ID".into(), id.clone());
-        env.insert("TENSILE_THREAD".into(), l.thread_id.clone().unwrap_or_else(|| id.clone()));
+        env.insert("TENSILE_THREAD".into(), thread);
         env.insert("TENSILE_AGENT".into(), agent.short_name());
+        if let Some(t) = &run_token { env.insert("TENSILE_RUN_TOKEN".into(), t.clone()); }
         let mut secrets: Vec<String> = req.api_key.iter().cloned().collect();
         for (k, v) in &env { let up = k.to_uppercase(); if ["KEY", "TOKEN", "SECRET", "PASSWORD"].iter().any(|w| up.contains(w)) { secrets.push(v.clone()); } }
         let _ = g("recorder::register_secrets", || rec.register_secrets(secrets));
@@ -971,6 +979,7 @@ impl State {
                 Ok(false) => {}
                 Err(_) => { let _ = g("recorder::mark_failed", || rec.mark_failed("tensile-core exec::execute is not implemented yet.")); }
             }
+            if let Some(t) = &run_token { let _ = g("permissions::forget_run_token", || tc::permissions::forget_run_token(t)); }
             if apply && !agent.edits_files_natively() {
                 if let Some(snap) = g("recorder::snapshot", || rec.snapshot()) {
                     let plain = agent.prompt_mode() == PromptMode::Plain || snap.environment.get("tools").is_some_and(|t| t == "off");
@@ -1012,6 +1021,7 @@ impl State {
             if let Some(t) = bridge::title_from_answer(fin.answer()).filter(|t| !t.trim().is_empty()) { fin.title = t; }
         }
         self.replace_run(id, fin.clone());
+        self.drop_cards_of_ended_runs();
         let save = fin.clone();
         self.bg.blocking(move || {
             if g("workspace::save_run", || tc::workspace::save_run(&save)).is_none() { fallback::save_run(&save); }
@@ -1146,9 +1156,20 @@ impl State {
     fn set_control_requests(&mut self, p: Vec<ControlRequest>) {
         let new = p.iter().any(|r| !self.control_requests.contains(r));
         self.control_requests = p;
-        if new && self.bg.ctx.input(|i| i.viewport().focused) == Some(false) {
+        self.drop_cards_of_ended_runs();
+        if new && !self.control_requests.is_empty() && self.bg.ctx.input(|i| i.viewport().focused) == Some(false) {
             self.bg.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical));
         }
+    }
+
+    /// A permission card whose run has ended (stopped, failed) can't help anyone: deny it so its script stops waiting.
+    fn drop_cards_of_ended_runs(&mut self) {
+        let ended: Vec<ControlRequest> = self.control_requests.iter().filter(|r| r.run.as_deref().is_some_and(|id| {
+            !self.recorders.contains_key(id) && self.runs.iter().any(|x| x.id == id && !x.status.is_active())
+        })).cloned().collect();
+        if ended.is_empty() { return; }
+        self.control_requests.retain(|r| !ended.contains(r));
+        self.bg.blocking(move || { for r in &ended { let _ = g("permissions::answer", || tc::permissions::answer(r, ControlDecision::Deny)); } }, |_, _| {});
     }
 
     pub fn answer_control(&mut self, r: &ControlRequest, d: ControlDecision) {
@@ -1565,11 +1586,12 @@ impl State {
     }
 }
 
-pub fn ctl_title(k: ControlKind) -> String { g("permissions::ControlKind::title", || k.title().to_string()).unwrap_or_else(|| match k { ControlKind::Browser => "Browser".into(), ControlKind::Computer => "Computer use".into() }) }
+pub fn ctl_title(k: ControlKind) -> String { g("permissions::ControlKind::title", || k.title().to_string()).unwrap_or_else(|| match k { ControlKind::Browser => "Browser".into(), ControlKind::Computer => "Computer use".into(), ControlKind::Command => "Command access".into() }) }
 pub fn ctl_detail(k: ControlKind) -> String {
     g("permissions::ControlKind::detail", || k.detail().to_string()).unwrap_or_else(|| match k {
         ControlKind::Browser => "It wants to open and control a real Chrome window: visit pages, click, type and read what is on screen.".into(),
         ControlKind::Computer => "It wants to control your Mac: see the screen, move the mouse, click and type in other apps.".into(),
+        ControlKind::Command => "It wants to run a command that isn't pre-approved, or work outside the project.".into(),
     })
 }
 pub fn policy_title(p: ControlPolicy) -> String { g("permissions::ControlPolicy::title", || p.title().to_string()).unwrap_or_else(|| match p { ControlPolicy::Ask => "Ask me".into(), ControlPolicy::Allow => "Always allow".into(), ControlPolicy::Deny => "Never".into() }) }

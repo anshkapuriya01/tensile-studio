@@ -139,6 +139,15 @@ pub async fn run(name: &str, a: &Value, ctx: &ToolContext) -> ToolOutput {
     if ctx.permission == PermissionMode::ReadOnly && WRITING.contains(&name) {
         return ToolOutput::fail(format!("{name} is not allowed in Read only mode."));
     }
+    // A write outside the project asks the user first (command access); once allowed, this one call may write there.
+    let approved;
+    let ctx = match outside_write(name, a, ctx) {
+        None => ctx,
+        Some(what) => match ask_command_access(what, ctx).await {
+            Ok(()) => { let mut c = ctx.clone(); c.permission = PermissionMode::FullAuto; approved = c; &approved }
+            Err(why) => return ToolOutput::fail(why),
+        },
+    };
     let r: anyhow::Result<ToolOutput> = async {
         Ok(match name {
             "terminal" => terminal(a, ctx).await,
@@ -249,6 +258,36 @@ pub fn resolve(p: &str, ctx: &ToolContext) -> PathBuf {
     if path == "~" || path.starts_with("~/") { path = format!("{}{}", crate::paths::home().to_string_lossy(), &path[1..]); }
     let u = if path.starts_with('/') { PathBuf::from(&path) } else { ctx.workspace.join(&path) };
     crate::file_blocks::standardize(&u)
+}
+
+/// What the user approves when a file tool writes outside the project in Edit workspace mode, or None when the write
+/// needs no approval (inside the project) or can't be approved (Read only, the protected folders, a dangling link).
+fn outside_write(name: &str, a: &Value, ctx: &ToolContext) -> Option<String> {
+    if ctx.permission != PermissionMode::WorkspaceWrite { return None; }
+    let (key, verb, body) = match name {
+        "write_file" => ("path", "Write", raw_str(a, "content")),
+        "patch" => ("path", "Edit", raw_str(a, "new_string")),
+        "image_generate" => ("out", "Save a generated image to", None),
+        _ => return None,
+    };
+    let u = resolve(&str_(a, key)?, ctx);
+    if can_write(&u, ctx) || crate::home::is_protected(&u) { return None; }
+    // A path that only leads outside through a link in the project is the attack the link check exists for: refuse it
+    // as before. Only a path the agent names outside the project is the user's call.
+    if u.starts_with(&ctx.workspace) { return None; }
+    let real = crate::file_blocks::real_path(&u)?;
+    let mut what = format!("{verb} {}", real.display());
+    if let Some(b) = body.filter(|b| !b.is_empty()) { what.push_str("\n\n"); what.push_str(&b); }
+    Some(what)
+}
+
+/// Asks the user for command access through the permission card (blocking wait off the async runtime).
+async fn ask_command_access(what: String, ctx: &ToolContext) -> Result<(), String> {
+    let (agent, thread) = (ctx.env.get("TENSILE_AGENT").cloned(), ctx.env.get("TENSILE_THREAD").cloned());
+    let ws = ctx.workspace.to_string_lossy().to_string();
+    tokio::task::spawn_blocking(move || crate::permissions::ask(crate::permissions::ControlKind::Command, &what, agent.as_deref(), thread.as_deref(),
+                                                                Some(&ws), crate::exec::cli::CLAUDE_APPROVE_WAIT as f64))
+        .await.unwrap_or_else(|_| Err("Tensile couldn't ask the user for permission.".into()))
 }
 
 /// Symlinks are followed, so a link committed to the project can't carry a write outside it. The permission gate and
@@ -646,6 +685,24 @@ mod tests {
         assert!(!crate::paths::home().join("tensile-escape-test.txt").exists());
         let r = run("patch", &json!({"path": "home/.zshrc", "old_string": "a", "new_string": "b"}), &c).await;
         assert!(r.is_error && r.text.starts_with("Can't edit outside the project"), "{}", r.text);
+    }
+
+    #[test]
+    fn writes_outside_the_project_ask_the_user_but_link_escapes_and_the_gate_never_do() {
+        let w = ws();
+        std::os::unix::fs::symlink(crate::paths::home(), w.join("home")).unwrap();
+        let c = ctx(&w, PermissionMode::WorkspaceWrite);
+        let outside = crate::paths::home().join("Desktop/tensile-outside-test/notes.txt");
+        let what = outside_write("write_file", &json!({"path": outside.to_string_lossy(), "content": "hello"}), &c).expect("asks");
+        assert!(what.starts_with(&format!("Write {}", outside.display())) && what.ends_with("hello"), "{what}");
+        assert!(outside_write("patch", &json!({"path": "~/.zshrc", "old_string": "a", "new_string": "b"}), &c).unwrap().starts_with("Edit "));
+        // Inside the project: no question. Through a link in the project, the gate's own folder, Read only: never asked.
+        assert!(outside_write("write_file", &json!({"path": "src/a.txt", "content": "x"}), &c).is_none());
+        assert!(outside_write("write_file", &json!({"path": "home/x.txt", "content": "x"}), &c).is_none());
+        let gate = crate::paths::tensile_root().join("permissions/policy.json");
+        assert!(outside_write("write_file", &json!({"path": gate.to_string_lossy(), "content": "{}"}), &c).is_none());
+        assert!(outside_write("write_file", &json!({"path": outside.to_string_lossy(), "content": "x"}), &ctx(&w, PermissionMode::ReadOnly)).is_none());
+        assert!(outside_write("read_file", &json!({"path": outside.to_string_lossy()}), &c).is_none());
     }
 
     #[test]

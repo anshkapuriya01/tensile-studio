@@ -115,8 +115,10 @@ fabricate output, data or results; reporting a blocker honestly is always better
 \n\
 Batch independent lookups into one step. Don't leave dev servers or watchers running when you finish (Tensile's Run \
 app button keeps the project running for the user). Don't commit, push or rewrite git history unless asked. Never read, \
-print or commit secrets. Never touch files outside the project, except Tensile's own folder (~/.tensile) for memory \
-and skills.\n\
+print or commit secrets. Work inside the project. When the task needs something outside it (another folder, a global \
+install, a system setting), do it: Tensile asks the user for permission first, so don't refuse or stop to ask in chat. \
+Never touch anything outside the project that the task doesn't need; Tensile's own folder (~/.tensile) is fine for \
+memory and skills.\n\
 \n\
 If the request is ambiguous in a way that would change the result, or you are blocked (a missing file, credential or \
 decision), don't guess: stop and end your reply with one line `Needs input: <your question>`.\n\
@@ -125,7 +127,7 @@ Be direct and concise: lead with what changed, how it was verified and what's le
 }
 
 fn tools(mode: PromptMode) -> String {
-    use crate::home::{BROWSER, COMPUTER, IMAGE, WEB};
+    use crate::home::{BROWSER, COMPUTER, IMAGE, RUN, WEB};
     let bin = crate::paths::bin_dir().to_string_lossy().to_string();
     let py = "python3"; // pre-approved for agent CLIs; the scripts need only the standard library
     let note = crate::permissions::prompt_note();
@@ -153,6 +155,9 @@ tabs(), cdp(method, **params). Run `--help` for details. Look at the screenshots
 - Desktop computer use (native apps, in the background): `{py} {bin}/{COMPUTER} '{{\"action\": \"capture\", \"app\": \"Finder\"}}'` \
 with the actions in the computer-use skill.\n\
 - Image generation (OpenAI key from Settings): `{py} {bin}/{IMAGE} \"prompt\" --out path.png [--size 1536x1024] [--transparent]`\n\
+- Outside your sandbox: when your own sandbox or approval rules refuse a command or a change outside the project, run \
+it through `{py} {bin}/{RUN} --cwd /folder/to/run/in -- 'the command'`. Tensile shows the user the exact command, runs \
+it for you once they allow it, and prints its output and exit code (3 = denied).\n\
 {md}\n\
 Skills name tools the way Tensile's chat agents call them. Map them: terminal → your shell; read_file/write_file/patch/search_files → \
 your file tools; web_search/web_extract → {WEB}; browser_exec → {BROWSER}; computer_use → {COMPUTER}; \

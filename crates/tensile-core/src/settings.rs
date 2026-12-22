@@ -119,7 +119,7 @@ impl From<RawSettings> for StudioSettings {
             first_run_done: r.first_run_done.unwrap_or(false),
             projects_dir: r.projects_dir,
             // Plan mode is gone: its planner becomes the default agent when none was picked.
-            default_agent_id: r.default_agent_id.or(r.default_planner_id),
+            default_agent_id: r.default_agent_id.or(r.default_planner_id).map(claude_code_alias),
             image_generation: r.image_generation.unwrap_or(true),
             image_model: r.image_model.unwrap_or(d.image_model),
             browser_headed: r.browser_headed.unwrap_or(false),
@@ -133,6 +133,13 @@ impl From<RawSettings> for StudioSettings {
             cloud_terminal: r.cloud_terminal.unwrap_or(false),
         }
     }
+}
+
+/// Claude Code rows were pinned versions ("claude-code:claude-opus-5-5"); they are now family aliases ("claude-code:opus").
+fn claude_code_alias(id: String) -> String {
+    let Some(rest) = id.strip_prefix("claude-code:claude-") else { return id };
+    let family = rest.split('-').next().unwrap_or_default();
+    if crate::discovery::CLAUDE_CODE_ALIASES.iter().any(|(a, _)| *a == family) { format!("claude-code:{family}") } else { id }
 }
 
 impl StudioSettings {
@@ -175,7 +182,10 @@ mod tests {
     fn old_settings_migrate_planner_to_default_agent() {
         let old = r#"{"planFirst":false,"defaultPlannerID":"claude-code:claude-opus-5-5","concurrency":4,"routing":{}}"#;
         let s: StudioSettings = serde_json::from_str(old).unwrap();
-        assert_eq!(s.default_agent_id.as_deref(), Some("claude-code:claude-opus-5-5"));
+        assert_eq!(s.default_agent_id.as_deref(), Some("claude-code:opus"));
+        for (old, new) in [("claude-code:claude-haiku-5-5", "claude-code:haiku"), ("claude-code:default", "claude-code:default"), ("anthropic:claude-opus-5-5", "anthropic:claude-opus-5-5")] {
+            assert_eq!(claude_code_alias(old.into()), new);
+        }
         assert!(s.image_generation);
         assert_eq!(s.image_model, DEFAULT_IMAGE_MODEL);
         assert_eq!(s.permission, PermissionMode::WorkspaceWrite);

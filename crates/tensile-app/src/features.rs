@@ -122,6 +122,7 @@ impl State {
     /// Called every frame: refreshes the limits when the window gains focus and the last ask is over 5 minutes old.
     pub fn quotas_on_focus(&mut self, focused: bool) {
         if focused && !self.was_focused && self.quotas_live_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) { self.refresh_quotas_live(); }
+        if focused && !self.was_focused && self.agents_found_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1800)) { self.refresh_agents(); }
         self.was_focused = focused;
     }
 

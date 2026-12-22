@@ -31,8 +31,12 @@ pub const BROWSER: &str = "tensile_browser.py";
 pub const COMPUTER: &str = "tensile_computer.py";
 pub const IMAGE: &str = "tensile_image.py";
 pub const PERMISSIONS: &str = "tensile_permissions.py";
+/// Claude Code's permission prompt (an MCP server; `--permission-prompt-tool mcp__tensile__approve`).
+pub const APPROVE: &str = "tensile_approve.py";
+/// Runs a command outside an agent's sandbox once the user allows it (the other agent CLIs).
+pub const RUN: &str = "tensile_run.py";
 pub const MARKITDOWN: &str = crate::markdown::SCRIPT;
-pub const ALL_SCRIPTS: [&str; 6] = [WEB, BROWSER, COMPUTER, IMAGE, PERMISSIONS, MARKITDOWN];
+pub const ALL_SCRIPTS: [&str; 8] = [WEB, BROWSER, COMPUTER, IMAGE, PERMISSIONS, APPROVE, RUN, MARKITDOWN];
 
 fn manifest_file() -> PathBuf { crate::paths::skills_dir().join(".bundled_manifest") }
 fn hashes_file() -> PathBuf { crate::paths::skills_dir().join(".bundled_hashes") }

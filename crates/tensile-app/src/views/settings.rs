@@ -262,7 +262,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
     row(ui, "Show the browser", "Browser automation opens a visible Chrome window instead of running headless (Obscura has no window, so this uses Chrome).", |ui| { w::switch(ui, &mut s.settings.browser_headed); });
     match &s.browser_app { Some(Some(b)) => { w::text(ui, format!("Browser: {}", bridge::tilde(b)), t::mono(9.5), TEXT4); } Some(None) => { w::text(ui, "No Chrome or Chromium found for browser control.", t::ui(10.5), AMBER); } None => {} }
     w::hairline(ui);
-    w::text(ui, "When an agent wants to control…", t::ui_m(12.5), TEXT);
+    w::text(ui, "When an agent wants…", t::ui_m(12.5), TEXT);
     for (k, p) in s.policies.clone() {
         row(ui, &state::ctl_title(k), &state::ctl_detail(k), |ui| {
             let opts = [ControlPolicy::Ask, ControlPolicy::Allow, ControlPolicy::Deny];
@@ -273,7 +273,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
     }
     if let Some(Some(c)) = &s.cua_driver { w::text(ui, format!("Computer control driver: {}", bridge::tilde(c)), t::mono(9.5), TEXT4); }
     else if matches!(s.cua_driver, Some(None)) { w::text(ui, "Computer control needs cua-driver (not found).", t::ui(10.5), TEXT4); }
-    row(ui, "Chat grants", &format!("{} chat(s) allowed to use the browser or computer for the rest of the chat.", s.grant_count), |ui| {
+    row(ui, "Chat grants", &format!("{} chat(s) allowed to use the browser, the computer or command access for the rest of the chat.", s.grant_count), |ui| {
         if w::quiet_small(ui, "Forget all", EMBER, s.grant_count > 0).clicked() { s.clear_grants(); s.toast("Forgot every chat grant.", false); }
     });
     let _ = ControlKind::ALL;
