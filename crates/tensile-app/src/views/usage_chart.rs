@@ -47,8 +47,9 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let mut mi: usize = ui.data(|d| d.get_temp(mid)).unwrap_or(0);
     let mut gi = Granularity::ALL.iter().position(|g| *g == s.usage_range).unwrap_or(1);
     ui.horizontal(|ui| {
-        crate::icons::glyph(ui, crate::icons::Ic::Chart, 14.0, LABEL);
-        w::eyebrow(ui, "Activity");
+        ui.set_min_height(30.0);
+        crate::icons::glyph(ui, crate::icons::Ic::Chart, 14.0, TEXT2);
+        w::label(ui, "Activity");
         w::text(ui, s.usage_range.span(), t::mono(9.5), TEXT4);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let names: Vec<String> = Granularity::ALL.iter().map(|g| g.title().to_string()).collect();
@@ -69,7 +70,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         ui.spacing_mut().item_spacing.x = 6.0;
         w::text(ui, fmt(total, m), t::display_m(22.0), TEXT);
         w::text(ui, format!("{} in the {}", measure_title(m).to_lowercase(), g.span()), t::ui(11.0), TEXT3);
-        if let Some(p) = peak.filter(|p| value(p, m) > 0.0) { w::text(ui, format!("· busiest {} ({})", p.label, fmt(value(p, m), m)), t::mono(9.5), TEXT4); }
+        if let Some(p) = peak.filter(|p| value(p, m) > 0.0) { w::text(ui, format!("busiest {} ({})", p.label, fmt(value(p, m), m)), t::mono(9.5), TEXT4); }
     });
     ui.add_space(8.0);
     chart(ui, &buckets, m, g);
@@ -88,6 +89,11 @@ fn chart(ui: &mut Ui, buckets: &[Bucket], m: Measure, g: Granularity) {
     p.rect_filled(rect, CornerRadius::same(14), RAISED);
     let plot = Rect::from_min_max(pos2(rect.left() + 58.0, rect.top() + 16.0), pos2(rect.right() - 16.0, rect.top() + height - 6.0));
     let max = nice_max(buckets.iter().map(|b| value(b, m)).fold(0.0, f64::max));
+    // Nothing to plot: say so, without an axis that measures nothing.
+    if buckets.iter().all(|b| b.runs == 0) {
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, format!("No runs in the {}", g.span()), t::ui(12.0), TEXT3);
+        return;
+    }
     // Grid and the value axis.
     for i in 0..=4 {
         let y = plot.bottom() - plot.height() * i as f32 / 4.0;
@@ -110,7 +116,7 @@ fn chart(ui: &mut Ui, buckets: &[Bucket], m: Measure, g: Granularity) {
         let v = value(b, m);
         let started = now - since > i as f64 * 0.018;
         let target = if started { (v / max) as f32 } else { 0.0 };
-        let k = crate::anim::spring_from(&ctx, Id::new(("usage-bar", key, i)), 0.0, target, crate::anim::BOUNCY).max(0.0);
+        let k = crate::anim::spring_from(&ctx, Id::new(("usage-bar", key, i)), 0.0, target, crate::anim::SMOOTH).max(0.0);
         let hot = hover == Some(i);
         if hot { p.rect_filled(Rect::from_center_size(pos2(cx, plot.center().y), vec2(slot - 2.0, plot.height() + 10.0)), CornerRadius::same(6), Color32::from_white_alpha(6)); }
         let full_h = plot.height() * k;
@@ -128,7 +134,7 @@ fn chart(ui: &mut Ui, buckets: &[Bucket], m: Measure, g: Granularity) {
                     y -= h;
                 }
             } else {
-                p.rect_filled(bar, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, if hot { TEXT } else { mix(RAISED, TEXT, 0.72) });
+                p.rect_filled(bar, CornerRadius::same(3), if hot { mix(WARM, TEXT, 0.35) } else { WARM });
             }
         }
         if i % label_every == (n - 1) % label_every {
@@ -176,9 +182,6 @@ fn chart(ui: &mut Ui, buckets: &[Bucket], m: Measure, g: Granularity) {
                 });
             }
         });
-    }
-    if buckets.iter().all(|b| b.runs == 0) {
-        p.text(plot.center(), egui::Align2::CENTER_CENTER, format!("No runs in the {}", g.span()), t::ui(12.0), TEXT3);
     }
 }
 

@@ -52,6 +52,7 @@ pub enum Backend {
     #[serde(rename = "opencode")] Opencode,
     #[serde(rename = "geminiCLI")] GeminiCli,
     #[serde(rename = "grokBuild")] GrokBuild,
+    #[serde(rename = "grokBot")] GrokBot,
     #[serde(rename = "customCLI")] CustomCli,
     #[serde(rename = "openAICompatible")] OpenAiCompatible,
     #[serde(rename = "ollama")] Ollama,
@@ -112,6 +113,9 @@ pub struct AgentDescriptor {
     pub size_bytes: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<String>,
+    /// The reasoning efforts it accepts, least to most (see `exec::effort`); empty when there is nothing to choose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
 }
 
 fn yes() -> bool { true }
@@ -121,7 +125,7 @@ impl AgentDescriptor {
         AgentDescriptor {
             id: id.into(), name: name.into(), family: family.into(), kind, backend, model: model.into(),
             provider_id: provider_id.into(), base_url: None, binary: None, available: true, status_note: None, detail: None,
-            command_template: None, model_path: None, size_bytes: None, params: None,
+            command_template: None, model_path: None, size_bytes: None, params: None, efforts: vec![],
         }
     }
     /// CLI agents read and write files on their own; other models use tools or file blocks.

@@ -75,6 +75,7 @@ pub fn spawn(rt: &tokio::runtime::Handle, opts: Options, app: mpsc::UnboundedSen
     let terms = Terms::default();
     let clients = Arc::new(Mutex::new(std::collections::HashSet::new()));
     let serving = Arc::new(AtomicBool::new(false));
+    crate::exec::grok_bot::set_relay(serving.clone());
     let ctx = Ctx { opts: Arc::new(opts), app, terms: terms.clone(), events: ev_tx.clone(), clients: clients.clone(), serving: serving.clone() };
     let st = status.clone();
     let set = Arc::new(move |s: Status| { let changed = { let mut g = st.lock(); let c = *g != s; *g = s.clone(); c }; if changed { on_change(s); } });
@@ -290,6 +291,10 @@ async fn handle(ctx: &Ctx, from: &str, method: &str, params: Value) -> Result<Va
             Ok(json!({"name": ctx.opts.name, "version": ctx.opts.version, "terminal": ctx.opts.allow_terminal.load(Ordering::Relaxed), "workspace": ws}))
         }
         "thread.send" if str_param(&params, "message").is_some_and(|m| m.len() > MAX_MESSAGE) => Err("That message is too long.".into()),
+        "thread.send" if str_param(&params, "message").is_some_and(|m| m.contains("TENSILE-REPLY")) => match crate::exec::grok_bot::deliver(str_param(&params, "message").unwrap_or("")) {
+            Some(r) => r,
+            None => ask_app(ctx, from, method, params).await,
+        },
         "projects.list" | "projects.add" | "agents.list" | "thread.send" | "run.stop" => ask_app(ctx, from, method, params).await,
         "folders.list" => {
             let path = str_param(&params, "path").unwrap_or("").to_string();
@@ -509,7 +514,8 @@ mod tests {
                      r#"{"from":"c5","id":"r5","method":"workspace.current","params":{}}"#,
                      r#"{"from":"c6","id":"r6","method":"folders.list","params":{"path":"/etc"}}"#,
                      r#"{"from":"c7","id":"r7","method":"folders.list","params":{}}"#,
-                     r#"{"from":"c8","id":"r8","method":"projects.add","params":{"path":"/tmp"}}"#] {
+                     r#"{"from":"c8","id":"r8","method":"projects.add","params":{"path":"/tmp"}}"#,
+                     r#"{"from":"c9","id":"r9","method":"thread.send","params":{"project":"grok-bot","message":"TENSILE-REPLY 00000000000000000000000000000000\nhi"}}"#] {
             ws.send(Message::Text(good.into())).await.unwrap();
         }
         let mut replies = vec![];
@@ -520,7 +526,7 @@ mod tests {
         }).await;
         replies.sort_by_key(|r| r["id"].as_str().unwrap_or("").to_string());
         let ids: Vec<(&str, &str)> = replies.iter().map(|r| (r["to"].as_str().unwrap_or(""), r["id"].as_str().unwrap_or(""))).collect();
-        assert_eq!(ids, vec![("c1", "r1"), ("c2", "r2"), ("c3", "r3"), ("c4", "r4"), ("c5", "r5"), ("c6", "r6"), ("c7", "r7"), ("c8", "r8")], "{replies:?}");
+        assert_eq!(ids, vec![("c1", "r1"), ("c2", "r2"), ("c3", "r3"), ("c4", "r4"), ("c5", "r5"), ("c6", "r6"), ("c7", "r7"), ("c8", "r8"), ("c9", "r9")], "{replies:?}");
         assert_eq!(replies[0]["result"]["name"], "Mac");
         assert_eq!(replies[0]["result"]["terminal"], false);
         assert!(replies[1]["error"]["message"].as_str().unwrap().contains("isn't one of"), "{}", replies[1]);
@@ -530,6 +536,7 @@ mod tests {
         assert!(replies[5]["error"]["message"].as_str().unwrap().contains("home folder"), "folders outside home are refused: {}", replies[5]);
         assert!(replies[6]["result"]["folders"].is_array(), "the home folder lists: {}", replies[6]);
         assert_eq!(replies[7]["result"]["added"], true, "projects.add is answered by the app");
+        assert!(replies[8]["error"]["message"].as_str().unwrap().contains("isn't waiting"), "an answer nobody waits for never reaches the app: {}", replies[8]);
         assert_eq!(host.terms.count(), 0);
         // Stop: the Mac closes the socket straight away.
         let t = std::time::Instant::now();

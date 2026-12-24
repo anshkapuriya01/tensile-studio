@@ -13,8 +13,9 @@ use tensile_core::PermissionMode;
 
 /// The settings pages: nav label, the section title it replaces (snapshot driver and the sidebar's Cloud row), icon,
 /// one line about it.
-pub const PAGES: [(&str, &str, Ic, &str); 9] = [
+pub const PAGES: [(&str, &str, Ic, &str); 10] = [
     ("Agents", "agents", Ic::Bot, "Permission, default agent, how many chats run at once, where projects go."),
+    ("Appearance", "appearance", Ic::Sliders, "How Tensile moves."),
     ("Model keys", "cloud model keys", Ic::Key, "API keys for cloud models, kept in the macOS Keychain."),
     ("Service keys", "search and service keys", Ic::Globe, "Web search, scraping, voice and image services the agents can use."),
     ("Agent tools", "agent tools", Ic::Package, "Installers, MarkItDown, images, the browser and what agents may control."),
@@ -33,26 +34,24 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         ui.data_mut(|d| d.remove_temp::<String>(Id::new("snapshot-scroll-to")));
     }
     let page = s.settings_page.min(PAGES.len() - 1);
-    views::page_header(ui, "Preferences", "Settings", Some("Saved as you change them."), |_| {});
-    w::hairline(ui);
-    // A navigation rail on the left (its highlight slides between pages like a blob), the page on the right.
+    views::page_header(ui, "Settings", Some("Saved as you change them."), |_| {});
+    // A navigation rail on the left (its highlight slides between pages), the page on the right.
     let full = ui.available_rect_before_wrap();
     let rail_w = 214.0;
     let rail = egui::Rect::from_min_size(full.min, vec2(rail_w, full.height()));
     let content = egui::Rect::from_min_max(egui::pos2(full.left() + rail_w, full.top()), full.max);
     let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(14.0, 16.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-    if let Some(i) = nav(&mut rui, page) { if i != page { s.settings_page = i; } }
+    if let Some(i) = nav(&mut rui, s, page) { if i != page { s.settings_page = i; } }
     ui.painter().vline(content.left(), content.y_range(), egui::Stroke::new(1.0_f32, HAIRLINE));
-    // The new page slides in from the side it lies on (below for later pages, above for earlier ones) and settles
-    // with a small bounce.
+    // The new page comes in a few points from the side it lies on (below for later pages, above for earlier ones).
     let ctx = ui.ctx().clone();
     let last_id = Id::new("settings-last-page");
     let last: usize = ctx.data(|d| d.get_temp(last_id)).unwrap_or(page);
     if last != page {
         ctx.data_mut(|d| d.insert_temp(last_id, page));
-        crate::anim::set(&ctx, Id::new("settings-slide"), if page > last { 40.0 } else { -40.0 });
+        crate::anim::set(&ctx, Id::new("settings-slide"), if page > last { 10.0 } else { -10.0 });
     }
-    let dy = crate::anim::spring(&ctx, Id::new("settings-slide"), 0.0, crate::anim::BOUNCY);
+    let dy = crate::anim::spring(&ctx, Id::new("settings-slide"), 0.0, crate::anim::SMOOTH);
     let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content.translate(vec2(0.0, dy))).layout(egui::Layout::top_down(egui::Align::Min)));
     cui.set_clip_rect(content.intersect(ui.clip_rect()));
     egui::ScrollArea::vertical().id_salt(("settings", page)).auto_shrink([false, false]).show(&mut cui, |ui| {
@@ -63,30 +62,24 @@ pub fn show(ui: &mut Ui, s: &mut State) {
             ui.set_width(col.width());
             ui.add_space(22.0);
             ui.spacing_mut().item_spacing.y = 14.0;
-            let (title, _, ic, blurb) = PAGES[page];
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, soft(34.0, 26.0), RAISED2);
-                let bounce = crate::anim::spring_from(ui.ctx(), Id::new(("settings-icon", page)), 0.4, 1.0, crate::anim::WOBBLE);
-                icons::paint_xf(ui.painter(), egui::Rect::from_center_size(r.center(), vec2(17.0, 17.0)), ic, TEXT, icons::Xf { rot: 0.0, sx: bounce, sy: bounce });
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    w::text(ui, title, t::display(19.0), TEXT);
-                    w::text(ui, blurb, t::ui(11.5), TEXT3);
-                });
+            let (title, _, _, blurb) = PAGES[page];
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                w::text(ui, title, t::display(20.0), TEXT);
+                w::wrap(ui, blurb, t::ui(11.5), TEXT3);
             });
             w::card(ui, 18, |ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 match page {
                     0 => agents(ui, s),
-                    1 => keys(ui, s, true),
-                    2 => keys(ui, s, false),
-                    3 => tools(ui, s),
-                    4 => context(ui, s),
-                    5 => memory(ui, s),
-                    6 => crate::views::cloud::section(ui, s),
-                    7 => updates(ui, s),
+                    1 => appearance(ui, s),
+                    2 => keys(ui, s, true),
+                    3 => keys(ui, s, false),
+                    4 => tools(ui, s),
+                    5 => context(ui, s),
+                    6 => memory(ui, s),
+                    7 => crate::views::cloud::section(ui, s),
+                    8 => updates(ui, s),
                     _ => about(ui, s),
                 }
             });
@@ -96,60 +89,51 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     });
 }
 
-/// The settings rail: one row per page. The highlight is a blob that springs to the chosen row, stretching while it
-/// travels; icons wiggle when the pointer arrives and bounce when picked.
-fn nav(ui: &mut Ui, page: usize) -> Option<usize> {
-    let ctx = ui.ctx().clone();
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let row_h = 36.0;
-    let gap = 4.0;
-    let top = ui.cursor().top();
-    let left = ui.cursor().left();
-    let width = ui.available_width();
-    let id = Id::new("settings-nav");
-    // The blob: its top and its height spring separately, so it stretches toward where it is going.
-    let target = (row_h + gap) * page as f32;
-    let y = crate::anim::spring(&ctx, id.with("y"), target, crate::anim::BOUNCY);
-    let lead = crate::anim::spring(&ctx, id.with("lead"), target, crate::anim::Spring { stiffness: 620.0, damping: 30.0 });
-    let (y0, y1) = (y.min(lead), y.max(lead) + row_h);
-    let blob = egui::Rect::from_min_max(egui::pos2(left, top + y0), egui::pos2(left + width, top + y1));
-    ui.painter().rect_filled(blob, CornerRadius::same(11), LIFT);
-    // A bright notch on the left edge of the blob.
-    let notch = egui::Rect::from_min_size(egui::pos2(left + 4.0, blob.center().y - 7.0), vec2(3.0, 14.0));
-    ui.painter().rect_filled(notch, CornerRadius::same(2), ACCENT);
+/// The settings rail: one row per page.
+fn nav(ui: &mut Ui, s: &State, page: usize) -> Option<usize> {
+    ui.spacing_mut().item_spacing.y = 4.0;
+    let (row_h, gap, width) = (36.0, 4.0, ui.available_width());
+    let area = egui::Rect::from_min_size(ui.cursor().min, vec2(width, (row_h + gap) * PAGES.len() as f32 - gap));
+    let lens = views::sidebar::Dock::over(ui, s, Id::new("settings-lens"), area);
+    let y = crate::anim::spring(ui.ctx(), Id::new("settings-nav"), (row_h + gap) * page as f32, crate::anim::SMOOTH);
+    ui.painter().rect_filled(lens.place(egui::Rect::from_min_size(area.min + vec2(0.0, y), vec2(width, row_h))).0, CornerRadius::same(11), RAISED2);
     let mut picked = None;
     for (i, (label, _, ic, _)) in PAGES.iter().enumerate() {
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), egui::Sense::click());
-        let active = i == page;
-        let hover = resp.hovered();
+        let (own, resp) = ui.allocate_exact_size(vec2(width, row_h), egui::Sense::click());
+        let (rect, k) = lens.place(own);
+        let (active, hover) = (i == page, resp.hovered());
         if hover && !active { ui.painter().rect_filled(rect, CornerRadius::same(11), RAISED); }
-        let rot = crate::anim::wiggle(&ctx, resp.id, hover, resp.clicked());
-        let pick = crate::anim::spring(&ctx, resp.id.with("pick"), if active { 1.0 } else { 0.0 }, crate::anim::WOBBLE);
-        let slide = crate::anim::spring(&ctx, resp.id.with("slide"), if hover && !active { 4.0 } else { 0.0 }, crate::anim::WOBBLE);
-        let fg = if active { TEXT } else if hover { TEXT } else { TEXT3 };
-        let s_ic = 1.0 + 0.18 * (pick - pick.clamp(0.0, 1.0)).abs() * 6.0;
-        icons::paint_xf(ui.painter(), egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0 + slide, rect.center().y), vec2(15.0, 15.0)), *ic, fg,
-            icons::Xf { rot, sx: s_ic, sy: s_ic });
-        ui.painter().text(egui::pos2(rect.left() + 40.0 + slide, rect.center().y), egui::Align2::LEFT_CENTER, *label, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg);
-        if hover { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
-        if resp.clicked() { picked = Some(i); crate::anim::kick(&ctx, resp.id.with("pick"), 8.0); }
-        ui.add_space(gap);
+        let fg = if active || hover { TEXT } else { TEXT3 };
+        icons::at(ui.painter(), egui::pos2(rect.left() + 22.0 + 5.0 * (k - 1.0), rect.center().y), 15.0 * k, *ic, fg);
+        w::scaled_text(ui.painter(), egui::pos2(rect.left() + 40.0 + 14.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 1.0 + 0.6 * (k - 1.0));
+        if hover { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if resp.clicked() { picked = Some(i); }
     }
     picked
 }
 
 /// Label + help on the left, control on the right.
 pub(crate) fn row(ui: &mut Ui, label: &str, help: &str, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        let lw = (ui.available_width() * 0.55).max(240.0);
-        ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(lw);
-            ui.spacing_mut().item_spacing.y = 3.0;
-            w::text(ui, label, t::ui_m(12.5), TEXT);
-            if !help.is_empty() { w::wrap(ui, help, t::ui(11.0), TEXT3); }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-    });
+    let words = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        w::text(ui, label, t::ui_m(12.5), TEXT);
+        if !help.is_empty() { w::wrap(ui, help, t::ui(11.0), TEXT3); }
+    };
+    // The words give way to the control, as wide as it was last frame; when too little is left, it goes below them.
+    let id = Id::new(("settings-row", label));
+    let cw: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let avail = ui.available_width();
+    let lw = (avail * 0.55).max(240.0).min(avail - cw - 16.0);
+    let right = egui::Layout::right_to_left(egui::Align::Center);
+    let used = if lw < 190.0 {
+        ui.vertical(|ui| { words(ui); ui.add_space(6.0); ui.horizontal(|ui| ui.with_layout(right, control).response.rect.width()).inner }).inner
+    } else {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| { ui.set_width(lw); words(ui); });
+            ui.with_layout(right, control).response.rect.width()
+        }).inner
+    };
+    if (used - cw).abs() > 0.5 { ui.data_mut(|d| d.insert_temp(id, used)); ui.ctx().request_repaint(); }
 }
 
 fn stepper(ui: &mut Ui, v: &mut i64, min: i64, max: i64, unit: &str) {
@@ -172,17 +156,33 @@ fn agents(ui: &mut Ui, s: &mut State) {
     row(ui, "Default agent", "Used for new chats unless you pick another in the composer.", |ui| {
         if current.is_some() && w::link(ui, "Clear", t::ui(11.0), TEXT3).clicked() { s.settings.default_agent_id = None; }
         if let Some(a) = views::agent_menu(ui, s, Id::new("settings-default-agent"), current.as_deref(), "Choose agent") { s.settings.default_agent_id = Some(a.id); }
+        if let Some(a) = views::effort_menu(ui, s, Id::new("settings-default-effort"), current.as_deref()) { s.settings.default_agent_id = Some(a); }
     });
+    w::hairline(ui);
     row(ui, "First-run setup", "What Tensile found, agent installs, default agent, permission and Browser/Computer control in one sheet.", |ui| {
         if w::quiet_small(ui, "Open setup…", TEXT, true).clicked() { s.ov.first_run = true; }
         if w::link(ui, "Guide", t::ui(11.0), TEXT3).on_hover_text("How Tensile works  ⌘/").clicked() { s.ov.guide = true; }
     });
+    w::hairline(ui);
     let projects = bridge::SettingsIo::projects_any(&s.settings);
     row(ui, "Projects folder", &format!("New projects and clones go to {}.", bridge::tilde(&projects.to_string_lossy())), |ui| {
         if w::quiet_small(ui, "Change…", TEXT, true).clicked() {
             if let Some(d) = rfd::FileDialog::new().set_title("Folder for new projects").pick_folder() { s.settings.projects_dir = Some(d.to_string_lossy().to_string()); }
         }
     });
+}
+
+fn appearance(ui: &mut Ui, s: &mut State) {
+    row(ui, "Magnification", "Items grow under the pointer, like the macOS Dock: the sidebar, the agents on Home and this list.", |ui| { w::switch(ui, &mut s.settings.magnify); });
+    if s.settings.magnify {
+        let (min, max) = tensile_core::settings::MAGNIFY;
+        w::hairline(ui);
+        row(ui, "Size", "Move over the sidebar to try it.", |ui| {
+            w::text(ui, format!("{}%", s.settings.magnify_percent), t::mono_m(12.0), TEXT);
+            w::slider(ui, &mut s.settings.magnify_percent, min, max, 180.0);
+        });
+    }
+    if w::reduced_motion() { w::wrap(ui, "Reduce Motion is on in macOS, so nothing magnifies.", t::ui(11.0), AMBER); }
 }
 
 fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
@@ -192,7 +192,7 @@ fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
     for k in list {
         let present = s.key_present.get(&k.account).copied().unwrap_or(false);
         ui.horizontal(|ui| {
-            let lw = 230.0;
+            let lw = (ui.available_width() * 0.42).clamp(130.0, 230.0);
             ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(lw);
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -200,7 +200,7 @@ fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
                     w::text(ui, &k.name, t::ui_m(12.0), TEXT);
                     if present { w::chip(ui, "set", MINT, false); }
                 });
-                let sub = if k.purpose.is_empty() { k.env_key.clone() } else { format!("{} · {}", k.purpose, k.env_key) };
+                let sub = if k.purpose.is_empty() { k.env_key.clone() } else { format!("{}, {}", k.purpose, k.env_key) };
                 w::wrap(ui, sub, t::mono(9.0), TEXT4);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -210,7 +210,7 @@ fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
                 if save && val.is_empty() { s.save_key(&k.account, None); save = false; }
                 let input = s.key_input.entry(k.account.clone()).or_default();
                 let hint = if present { "•••••••• saved in Keychain".to_string() } else if k.hint.is_empty() { format!("Paste {} key", k.name) } else { k.hint.clone() };
-                let fw = (ui.available_width() - 20.0).max(120.0);
+                let fw = (ui.available_width() - 20.0).max(80.0);
                 let r = w::field(ui, input, &hint, t::mono(11.0), true, fw);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (save || enter) && !val.is_empty() { s.save_key(&k.account, Some(val)); }
@@ -227,8 +227,8 @@ fn tools(ui: &mut Ui, s: &mut State) {
             s.refresh_tools();
         }
     });
-    let md = match s.tool_installed.get("markitdown") { Some(Some(_)) => "installed", Some(None) => "not installed", None => "" };
-    row(ui, "Convert documents with MarkItDown", &format!("Attached PDFs, Word, PowerPoint, Excel, EPUB and HTML files are converted to Markdown so agents read them for fewer tokens; agents can also convert YouTube links. Installs itself the first time Tensile opens. {md}"), |ui| {
+    let md = match s.tool_installed.get("markitdown") { Some(Some(_)) => " It is installed.", Some(None) => " It is not installed.", None => "" };
+    row(ui, "Convert documents with MarkItDown", &format!("Attached PDFs, Word, PowerPoint, Excel, EPUB and HTML files are converted to Markdown so agents read them for fewer tokens; agents can also convert YouTube links. Installs itself the first time Tensile opens.{md}"), |ui| {
         w::switch(ui, &mut s.settings.auto_install_markitdown);
     });
     w::hairline(ui);
@@ -260,7 +260,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
         if w::segment(ui, &names, &mut idx, &[]) { s.settings.browser_engine = opts[idx].to_string(); }
     });
     row(ui, "Show the browser", "Browser automation opens a visible Chrome window instead of running headless (Obscura has no window, so this uses Chrome).", |ui| { w::switch(ui, &mut s.settings.browser_headed); });
-    match &s.browser_app { Some(Some(b)) => { w::text(ui, format!("Browser: {}", bridge::tilde(b)), t::mono(9.5), TEXT4); } Some(None) => { w::text(ui, "No Chrome or Chromium found for browser control.", t::ui(10.5), AMBER); } None => {} }
+    match &s.browser_app { Some(Some(b)) => { w::wrap(ui, format!("Browser: {}", bridge::tilde(b)), t::mono(9.5), TEXT4); } Some(None) => { w::wrap(ui, "No Chrome or Chromium found for browser control.", t::ui(10.5), AMBER); } None => {} }
     w::hairline(ui);
     w::text(ui, "When an agent wants…", t::ui_m(12.5), TEXT);
     for (k, p) in s.policies.clone() {
@@ -271,9 +271,9 @@ fn tools(ui: &mut Ui, s: &mut State) {
             if w::segment(ui, &names, &mut idx, &[]) { s.set_policy(k, opts[idx]); }
         });
     }
-    if let Some(Some(c)) = &s.cua_driver { w::text(ui, format!("Computer control driver: {}", bridge::tilde(c)), t::mono(9.5), TEXT4); }
-    else if matches!(s.cua_driver, Some(None)) { w::text(ui, "Computer control needs cua-driver (not found).", t::ui(10.5), TEXT4); }
-    row(ui, "Chat grants", &format!("{} chat(s) allowed to use the browser, the computer or command access for the rest of the chat.", s.grant_count), |ui| {
+    if let Some(Some(c)) = &s.cua_driver { w::wrap(ui, format!("Computer control driver: {}", bridge::tilde(c)), t::mono(9.5), TEXT4); }
+    else if matches!(s.cua_driver, Some(None)) { w::wrap(ui, "Computer control needs cua-driver (not found).", t::ui(10.5), TEXT4); }
+    row(ui, "Chat grants", &format!("{} chat(s) allowed to use the browser, the computer, commands or a connector for the rest of the chat.", s.grant_count), |ui| {
         if w::quiet_small(ui, "Forget all", EMBER, s.grant_count > 0).clicked() { s.clear_grants(); s.toast("Forgot every chat grant.", false); }
     });
     let _ = ControlKind::ALL;
@@ -334,8 +334,8 @@ fn updates(ui: &mut Ui, s: &mut State) {
         Phase::Installing => "Installing".into(),
         Phase::Failed(e) => e.clone(),
     };
-    let checked = s.upd.last_check.map(|t| format!(" · checked {} min ago", t.elapsed().as_secs() / 60)).unwrap_or_default();
-    row(ui, &format!("Version {}", tensile_core::updates::current_version()), &format!("{line}{checked}"), |ui| {
+    let checked = s.upd.last_check.map(|t| format!(". Checked {} min ago.", t.elapsed().as_secs() / 60)).unwrap_or_default();
+    row(ui, &format!("Version {}", tensile_core::updates::current_version()), &format!("{}{checked}", line.trim_end_matches('.')), |ui| {
         let ready = matches!(s.upd.phase, Phase::Ready | Phase::Available | Phase::Downloading | Phase::Verifying);
         if ready { if w::primary(ui, "Show update", true).clicked() { s.upd.sheet = true; } }
         else if w::quiet_small(ui, "Check now", TEXT, !s.upd.busy()).clicked() { s.check_for_update(true); }

@@ -23,8 +23,10 @@ const USAGE: &str = "usage:
   tensilectl usage-series hours|days|months                  (the Library > Usage chart's buckets)
   tensilectl transcribe <audio-or-video>                     (speech to text for attachments: local Whisper, else Groq/OpenAI)
   tensilectl runtimes
-  tensilectl permissions [browser|computer|command] [ask|allow|deny]
+  tensilectl permissions [browser|computer|command|connector] [ask|allow|deny]
   tensilectl permissions watch                               (answer permission requests from Terminal; y/c/n per request)
+  tensilectl mcp                                             (connectors: yours, and the ones other apps on this Mac use)
+  tensilectl mcp tools <connector> | call <connector> <tool> ['<json>'] | ask <agent-id> <connector> <prompt>
   tensilectl git <workspace-dir>
   tensilectl runs <workspace-dir>
   tensilectl suggest <prompt>
@@ -221,6 +223,7 @@ async fn main() {
         }
         "runtimes" => runtimes().await,
         "permissions" => permissions(&pos),
+        "mcp" => mcp_cmd(&pos).await,
         "git" => git_cmd(&pos).await,
         "runs" => {
             if pos.len() < 2 { usage() }
@@ -374,6 +377,7 @@ async fn ask(pos: &[String]) {
     req.extra_env.insert("TENSILE_RUN_ID".into(), run_id.clone());
     req.extra_env.insert("TENSILE_THREAD".into(), run_id);
     req.extra_env.insert("TENSILE_AGENT".into(), agent.short_name());
+    req.connectors = settings.connectors.clone();
     if !native {
         req.images = tensile_core::attachments::image_parts(&atts);
     }
@@ -428,8 +432,7 @@ async fn tool(pos: &[String]) {
         permission: PermissionMode::WorkspaceWrite,
         env: tensile_core::service_keys::environment(Some(&settings.image_model)),
         recorder: None,
-        optional_tools: [tensile_core::rust_anything::TOOL_NAME.to_string()].into_iter().collect(),
-    };
+        optional_tools: [tensile_core::rust_anything::TOOL_NAME.to_string()].into_iter().collect(), hub: None };
     let out = tools::run(&pos[1], &args, &ctx).await;
     println!("{}", out.text);
     if let Some(img) = &out.image {
@@ -651,10 +654,64 @@ async fn runtimes() {
     }
 }
 
+/// Connectors from Terminal. `<connector>` is one the user added, a catalog id or an address.
+///   mcp                                        the ones added, and those other apps on this Mac use
+///   mcp tools <connector>                      its tools
+///   mcp call <connector> <tool> ['<json>']     runs one
+///   mcp ask <agent> <connector> "<prompt>"     a run that may use the connector, with the same access as a chat
+async fn mcp_cmd(pos: &[String]) {
+    use tensile_core::mcp::{self, Approval, Connector, Transport};
+    let settings = StudioSettings::load();
+    let find = |k: &str| -> Connector {
+        if let Some(c) = settings.connectors.iter().find(|c| c.id == k) { return Connector { enabled: true, ..c.clone() }; }
+        if let Some(p) = mcp::preset(k) { return p.connector(std::env::current_dir().ok().as_deref().filter(|_| p.access == mcp::Access::Folder), &settings.connectors); }
+        Connector { id: "tensilectl".into(), name: k.into(), transport: Transport::Http { url: k.into() }, enabled: true, approval: Approval::Ask }
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let open = |c: Connector| { let cwd = cwd.clone(); async move { mcp::connect(&c, &cwd).await.unwrap_or_else(|e| { eprintln!("{}: {e}", c.name); exit(1) }) } };
+    match (pos.get(1).map(String::as_str), pos.len()) {
+        (None, _) => {
+            for c in &settings.connectors { println!("{} {}  {}", if c.enabled { "●" } else { "○" }, pad(&c.name, 20), c.target()); }
+            for f in mcp::found(Some(&cwd)) { println!("+ {}  {}  (in {})", pad(&f.connector.name, 20), f.connector.target(), f.source); }
+        }
+        (Some("tools"), 3..) => {
+            let client = open(find(&pos[2])).await;
+            for t in client.tools().await.unwrap_or_else(|e| { eprintln!("{e}"); exit(1) }) {
+                println!("{}{}  {}", t.name, if t.read_only { " (read-only)" } else { "" }, t.description.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(110).collect::<String>());
+            }
+        }
+        (Some("call"), 4..) => {
+            let args = serde_json::from_str(pos.get(4).map(String::as_str).unwrap_or("{}")).unwrap_or_else(|e| { eprintln!("The arguments aren't JSON: {e}"); exit(2) });
+            let (text, bad) = mcp::result_text(&open(find(&pos[2])).await.call(&pos[3], args).await.unwrap_or_else(|e| { eprintln!("{e}"); exit(1) }));
+            println!("{text}");
+            mcp::shutdown();
+            if bad { exit(1) }
+        }
+        (Some("ask"), 5..) => {
+            tensile_core::home::prepare();
+            let agent = find_agent(&pos[2]).await;
+            let c = find(&pos[3]);
+            let run = Run::new(RunKind::Probe, "tensilectl", &pos[4], &pos[4], None, agent.clone(), &cwd.to_string_lossy(), None, None, PermissionMode::WorkspaceWrite);
+            let rec = RunRecorder::new(run);
+            let mut req = RunRequest::new(agent.clone(), pos[4].clone(), None, cwd.clone(), PermissionMode::WorkspaceWrite);
+            req.api_key = tensile_core::service_keys::api_key(&agent.provider_id);
+            req.connectors = vec![c];
+            exec::execute(req, rec.clone()).await;
+            mcp::shutdown();
+            let r = rec.snapshot();
+            println!("{}", summary(&r));
+            for t in &r.tool_calls { println!("tool {}{}", t.name, if t.is_error { " (error)" } else { "" }); }
+            if r.status != RunStatus::Succeeded { exit(1) }
+        }
+        _ => usage(),
+    }
+    mcp::shutdown();
+}
+
 fn permissions(pos: &[String]) {
     use tensile_core::permissions::{self as p, ControlKind, ControlPolicy};
     if pos.get(1).map(String::as_str) == Some("watch") { return permissions_watch(); }
-    let kind = |s: &str| match s { "browser" => Some(ControlKind::Browser), "computer" => Some(ControlKind::Computer), "command" => Some(ControlKind::Command), _ => None };
+    let kind = |s: &str| match s { "browser" => Some(ControlKind::Browser), "computer" => Some(ControlKind::Computer), "command" => Some(ControlKind::Command), "connector" => Some(ControlKind::Connector), _ => None };
     let policy = |s: &str| match s { "ask" => Some(ControlPolicy::Ask), "allow" => Some(ControlPolicy::Allow), "deny" => Some(ControlPolicy::Deny), _ => None };
     let policy_raw = |c: ControlPolicy| match c { ControlPolicy::Ask => "ask", ControlPolicy::Allow => "allow", ControlPolicy::Deny => "deny" };
     if pos.len() >= 3 {

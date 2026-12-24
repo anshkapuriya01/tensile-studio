@@ -1,6 +1,10 @@
 //! App settings, JSON-compatible with the Swift app's settings.json.
 use crate::model::PermissionMode;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Smallest and largest `magnify_percent`.
+pub const MAGNIFY: (i64, i64) = (20, 100);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CustomCli {
@@ -58,6 +62,15 @@ pub struct StudioSettings {
     pub cloud_remote: bool,
     /// Tensile Cloud: allow a terminal on this Mac from the browser (a full shell as this user). Off by default.
     pub cloud_terminal: bool,
+    /// MCP servers the user added (keys are in the Keychain).
+    #[serde(rename = "mcpConnectors", skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<crate::mcp::Connector>,
+    /// The reasoning effort chosen for an agent, by its id; agents not listed use their model's default.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, String>,
+    /// Sidebar rows grow under the pointer, like the Dock, by `magnify_percent`.
+    pub magnify: bool,
+    pub magnify_percent: i64,
 }
 
 impl Default for StudioSettings {
@@ -67,7 +80,8 @@ impl Default for StudioSettings {
             colibri_dir: None, recent_workspaces: vec![], disabled_skills: vec![], first_run_done: false, projects_dir: None,
             default_agent_id: None, image_generation: true, image_model: DEFAULT_IMAGE_MODEL.into(), browser_headed: false,
             auto_update: true, auto_compact: true, compact_percent: 60, auto_install_markitdown: true,
-            browser_engine: "auto".into(), auto_install_obscura: true, cloud_remote: false, cloud_terminal: false,
+            browser_engine: "auto".into(), auto_install_obscura: true, cloud_remote: false, cloud_terminal: false, connectors: vec![],
+            efforts: BTreeMap::new(), magnify: true, magnify_percent: 50,
         }
     }
 }
@@ -102,6 +116,11 @@ struct RawSettings {
     auto_install_obscura: Option<bool>,
     cloud_remote: Option<bool>,
     cloud_terminal: Option<bool>,
+    #[serde(rename = "mcpConnectors")]
+    connectors: Option<Vec<serde_json::Value>>,
+    efforts: Option<BTreeMap<String, String>>,
+    magnify: Option<bool>,
+    magnify_percent: Option<i64>,
 }
 
 impl From<RawSettings> for StudioSettings {
@@ -131,6 +150,11 @@ impl From<RawSettings> for StudioSettings {
             auto_install_obscura: r.auto_install_obscura.unwrap_or(true),
             cloud_remote: r.cloud_remote.unwrap_or(false),
             cloud_terminal: r.cloud_terminal.unwrap_or(false),
+            // One entry this version can't read must not reset every other setting.
+            connectors: r.connectors.unwrap_or_default().into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect(),
+            efforts: r.efforts.unwrap_or_default(),
+            magnify: r.magnify.unwrap_or(d.magnify),
+            magnify_percent: r.magnify_percent.unwrap_or(d.magnify_percent).clamp(MAGNIFY.0, MAGNIFY.1),
         }
     }
 }
@@ -158,6 +182,8 @@ impl StudioSettings {
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
+    /// The effort to run `agent` with: the chosen one, while the agent still offers it.
+    pub fn effort_for(&self, agent: &crate::model::AgentDescriptor) -> Option<String> { self.efforts.get(&agent.id).filter(|e| agent.efforts.contains(e)).cloned() }
     /// Where new and cloned projects go (default ~/TensileProjects, like the Swift app).
     pub fn projects_path(&self) -> std::path::PathBuf {
         match &self.projects_dir {
@@ -209,6 +235,29 @@ mod tests {
         let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&tmp).unwrap()).unwrap();
         for k in raw.as_object().unwrap().keys() { assert!(back.get(k).is_some(), "{k} lost"); }
         assert!(!std::fs::read_to_string(&tmp).unwrap().contains("\\/"), "slashes unescaped");
+    }
+
+    #[test]
+    fn connectors_round_trip_and_an_unreadable_one_costs_nothing_else() {
+        let t = r#"{"concurrency":7,"mcpConnectors":[{"id":"a","name":"A","transport":{"type":"http","url":"https://a.example/mcp"}},{"id":"b","transport":{"type":"carrier-pigeon"}}]}"#;
+        let s: StudioSettings = serde_json::from_str(t).unwrap();
+        assert_eq!((s.concurrency, s.connectors.len()), (7, 1));
+        assert!(s.connectors[0].enabled);
+        assert_eq!(serde_json::from_str::<StudioSettings>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+    }
+
+    #[test]
+    fn effort_applies_only_while_the_agent_offers_it() {
+        use crate::model::{AgentDescriptor, AgentKind, Backend};
+        let mut s: StudioSettings = serde_json::from_str(r#"{"efforts":{"codex:x":"max"},"magnifyPercent":900}"#).unwrap();
+        assert_eq!(s.magnify_percent, MAGNIFY.1);
+        let mut a = AgentDescriptor::new("codex:x", "X", "Codex CLI", AgentKind::CliAgent, Backend::Codex, "x", "codex");
+        assert_eq!(s.effort_for(&a), None);
+        a.efforts = vec!["low".into(), "max".into()];
+        assert_eq!(s.effort_for(&a).as_deref(), Some("max"));
+        s.efforts.clear();
+        assert_eq!(s.effort_for(&a), None);
+        assert_eq!(serde_json::from_str::<StudioSettings>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
     }
 
     #[test]

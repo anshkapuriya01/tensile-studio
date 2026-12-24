@@ -76,7 +76,7 @@ pub fn skill_picker(ui: &mut Ui, s: &State, id: Id, text: &mut String) {
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(290.0);
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                w::eyebrow(ui, "Categories");
+                w::label(ui, "Categories");
                 for c in SkillCategory::ALL {
                     let n = s.skills.iter().filter(|k| s.skill_category(k) == c && !s.settings.disabled_skills.contains(&k.id())).count();
                     if n == 0 { continue; }
@@ -85,7 +85,7 @@ pub fn skill_picker(ui: &mut Ui, s: &State, id: Id, text: &mut String) {
                     }
                 }
                 ui.add_space(6.0);
-                w::eyebrow(ui, "Skills");
+                w::label(ui, "Skills");
                 for k in s.skills.iter().filter(|k| !s.settings.disabled_skills.contains(&k.id())) {
                     if views::menu_row(ui, "◆", &k.name, false).on_hover_text(&k.description).clicked() {
                         pick = g("skills::skill_token", || tc::skills::skill_token(k)).or_else(|| Some(format!("@{}", k.folder)));
@@ -101,15 +101,15 @@ pub fn skill_picker(ui: &mut Ui, s: &State, id: Id, text: &mut String) {
 }
 
 /// The permission mode as a small capsule; the popup switches it.
-pub fn permission_indicator(ui: &mut Ui, s: &mut State, id: Id) {
+pub fn permission_indicator(ui: &mut Ui, s: &mut State, id: Id, tight: bool) {
     let p = s.settings.permission;
     let color = if p == PermissionMode::FullAuto { AMBER } else if p == PermissionMode::ReadOnly { SKY } else { TEXT2 };
-    let label = format!("◉ {}", p.title());
+    let label = if tight { "◉".to_string() } else { format!("◉ {}", p.title()) };
     let g = w::galley(ui, &label, t::ui(11.0), color, 0.0);
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(18.0, 10.0), Sense::click());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
     ui.painter().galley(rect.center() - g.size() / 2.0, g, color);
-    let resp = resp.on_hover_text(p.explanation());
+    let resp = resp.on_hover_text(format!("{}. {}", p.title(), p.explanation()));
     egui::Popup::from_toggle_button_response(&resp).id(id).width(320.0).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(310.0);
@@ -134,10 +134,10 @@ pub fn attachment_chips(ui: &mut Ui, s: &mut State) {
 }
 
 /// Where the prompt runs: the open project, a new folder, a recent project, or new/open/clone.
-pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id) {
+pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id, tight: bool) {
     let new_project = s.workspace.is_none() || s.composer_new_project;
     let name = if new_project { "New project".to_string() } else { s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_default() };
-    let g = w::galley(ui, &name, t::ui_m(11.5), TEXT2, 0.0);
+    let g = w::galley(ui, if tight { "" } else { &name }, t::ui_m(11.5), TEXT2, 0.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, 26.0), Sense::click());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
     crate::icons::at(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), 13.0, if new_project { crate::icons::Ic::Plus } else { crate::icons::Ic::Folder }, TEXT3);
@@ -177,14 +177,20 @@ pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id) {
         });
 }
 
+/// Who the message goes to: the picked agent, else the suggestion for this prompt, else the default.
+pub fn current(s: &State) -> Option<String> {
+    s.agent(s.actor_id.as_deref()).filter(|a| a.available).map(|a| a.id.clone())
+        .or_else(|| s.sug.result.as_ref().filter(|_| !s.composer.trim().is_empty()).map(|x| x.agent_id.clone()))
+        .or_else(|| s.actor().map(|a| a.id.clone()))
+}
+
 /// The Home composer card.
 pub fn composer_card(ui: &mut Ui, s: &mut State) {
     let new_project = s.workspace.is_none() || s.composer_new_project;
     let input_id = Id::new("composer-input");
     let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
     let frame = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18))
-        .stroke(if hovering_files { egui::Stroke::new(1.5_f32, ACCENT) } else { egui::Stroke::NONE })
-        .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 26, spread: 0, color: egui::Color32::from_black_alpha(90) });
+        .stroke(if hovering_files { egui::Stroke::new(1.5_f32, ACCENT) } else { egui::Stroke::NONE });
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 6 }).show(ui, |ui| {
@@ -203,25 +209,26 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 8 }).show(ui, |ui| attachment_chips(ui, s));
         }
         egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 2, bottom: 12 }).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // As tall as Send, so everything on it shares one centre line.
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if w::icon(ui, "📎", 28.0, false).on_hover_text("Attach photos, videos, audio, PDFs, Word, Excel or PowerPoint files (or drop them here)").clicked() { s.pick_attachments(); }
                 let mut text = std::mem::take(&mut s.composer);
                 skill_picker(ui, s, Id::new("composer-skills"), &mut text);
                 s.composer = text;
-                project_menu(ui, s, Id::new("composer-project"));
-                permission_indicator(ui, s, Id::new("composer-permission"));
+                // In a narrow window these keep only their icons, so the model and its effort stay readable.
+                let tight = ui.available_width() < 590.0;
+                project_menu(ui, s, Id::new("composer-project"), tight);
+                permission_indicator(ui, s, Id::new("composer-permission"), tight);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let empty = s.composer.trim().is_empty();
                     if w::primary(ui, "Send", !empty).on_hover_text("Return sends, Shift+Return adds a new line").clicked() { s.start_direct(); }
-                    // The picked agent, else the suggestion for this prompt, else the default (AppStore.actor(for:)).
-                    let cur = s.agent(s.actor_id.as_deref()).filter(|a| a.available).map(|a| a.id.clone())
-                        .or_else(|| s.sug.result.as_ref().filter(|_| !s.composer.trim().is_empty()).map(|x| x.agent_id.clone()))
-                        .or_else(|| s.actor().map(|a| a.id.clone()));
+                    let cur = current(s);
                     if let Some(a) = views::agent_menu(ui, s, Id::new("composer-agent"), cur.as_deref(), "Choose agent") {
                         s.actor_id = Some(a.id.clone());
                         s.settings.default_agent_id = Some(a.id);
                     }
+                    if let Some(a) = views::effort_menu(ui, s, Id::new("composer-effort"), cur.as_deref()) { s.actor_id = Some(a.clone()); s.settings.default_agent_id = Some(a); }
                     if s.discovering { w::thinking_orb(ui, 16.0, w::OrbState::Searching, Some(ACCENT)).on_hover_text("Looking for agents…"); }
                 });
             });

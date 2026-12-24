@@ -11,15 +11,14 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     w::drag_strip(ui, 30.0);
     egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 12, top: 0, bottom: 8 }).show(ui, |ui| {
         ui.horizontal(|ui| {
-            w::eyebrow(ui, "Files");
+            let name = ws.file_name().unwrap_or_default().to_string_lossy().to_string();
+            ui.allocate_ui(vec2((ui.available_width() - 92.0).max(40.0), 24.0), |ui| w::trunc(ui, name, t::ui_m(12.5), TEXT)).inner.on_hover_text(bridge::tilde(&ws.to_string_lossy()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::icons::button(ui, crate::icons::Ic::PanelRight, 24.0, false).on_hover_text("Hide the files  ⌘B").clicked() { s.show_explorer = false; }
                 if crate::icons::button(ui, crate::icons::Ic::Refresh, 24.0, false).on_hover_text("Reload the files").clicked() { s.refresh_workspace_info(); }
                 if crate::icons::button(ui, crate::icons::Ic::Folder, 24.0, false).on_hover_text("Show the project in Finder").clicked() { let _ = open::that(&ws); }
             });
         });
-        ui.add_space(4.0);
-        w::text(ui, ws.file_name().unwrap_or_default().to_string_lossy(), t::ui_m(12.5), TEXT).on_hover_text(bridge::tilde(&ws.to_string_lossy()));
         ui.add_space(6.0);
         w::field(ui, &mut s.explorer_filter, "Filter files", t::ui(11.5), false, ui.available_width() - 20.0);
     });

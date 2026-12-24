@@ -149,6 +149,12 @@ pub(crate) fn openai_usage(u: &Value) -> crate::model::TokenUsage {
 
 // MARK: - OpenAI-compatible Chat Completions
 
+/// Adds the chosen effort the way the provider spells it.
+pub(crate) fn openai_effort(req: &RunRequest, body: &mut Value) {
+    let Some(e) = &req.effort else { return };
+    if req.agent.provider_id == "openrouter" { body["reasoning"] = json!({"effort": e}); } else { body["reasoning_effort"] = json!(e); }
+}
+
 pub async fn openai_compatible(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     let ep = super::local_servers::endpoint(&req.agent, Some(rec)).await?;
     let mut r = req.clone();
@@ -165,6 +171,7 @@ async fn openai_stream(req: &RunRequest, rec: &RunRecorder, base: &str) -> ExecR
     let url = format!("{}/chat/completions", trim_slash(base));
     let mut body = json!({"model": req.agent.model, "messages": openai_messages(req), "stream": true, "stream_options": {"include_usage": true}});
     if let Some(m) = req.max_tokens { body["max_tokens"] = json!(m); }
+    openai_effort(req, &mut body);
     let mut headers = bearer(&req.api_key);
     if req.agent.provider_id == "openrouter" { body["usage"] = json!({"include": true}); headers.insert("X-Title".into(), "Tensile Studio".into()); }
     rec.set_command(&format!("POST {url}  model={}", req.agent.model));
@@ -221,7 +228,8 @@ pub async fn ollama(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     messages.push(user);
     let mut options = json!({});
     if let Some(m) = req.max_tokens { options["num_predict"] = json!(m); }
-    let body = json!({"model": req.agent.model, "messages": messages, "stream": true, "options": options});
+    let mut body = json!({"model": req.agent.model, "messages": messages, "stream": true, "options": options});
+    if let Some(e) = &req.effort { body["think"] = json!(e); }
     rec.set_command(&format!("POST {url}  model={}", req.agent.model));
     let call = rec.api_start("POST /api/chat", "POST", &url, Some(&req.agent.model));
     let mut last: Option<Value> = None;
@@ -274,6 +282,7 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     messages.push(json!({"role": "user", "content": anthropic_content(req)}));
     let mut body = json!({"model": req.agent.model, "max_tokens": req.max_tokens.unwrap_or(32000), "stream": true, "messages": messages});
     if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) { body["system"] = json!(s); }
+    if let Some(e) = &req.effort { body["output_config"] = json!({"effort": e}); }
     let headers: BTreeMap<String, String> = [("x-api-key".to_string(), key), ("anthropic-version".to_string(), ANTHROPIC_VERSION.to_string())].into();
     rec.set_command(&format!("POST {url}  model={}", req.agent.model));
     let call = rec.api_start("POST /v1/messages", "POST", &url, Some(&req.agent.model));

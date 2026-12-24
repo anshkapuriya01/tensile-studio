@@ -11,8 +11,8 @@ use tensile_core::AgentKind;
 
 pub fn show(ui: &mut Ui, s: &mut State) {
     let n_agents = s.available_agents().count();
-    let sub = format!("{} skills · {} agents and models", s.skills.len(), n_agents);
-    views::page_header(ui, "Library", "Skills, tools and models", Some(&sub), |ui| {
+    let sub = format!("{} skills, {} agents and models", s.skills.len(), n_agents);
+    views::page_header(ui, "Library", Some(&sub), |ui| {
         let mut idx = LibraryTab::ALL.iter().position(|t| *t == s.library_tab).unwrap_or(0);
         let names: Vec<String> = LibraryTab::ALL.iter().map(|t| t.title().to_string()).collect();
         let badges = vec![Some(s.skills.len().to_string()), None, Some(n_agents.to_string()), None];
@@ -27,12 +27,15 @@ pub fn show(ui: &mut Ui, s: &mut State) {
 }
 
 fn skills(ui: &mut Ui, s: &mut State) {
+    // Something to read from the start: the first skill in the list.
+    if s.selected_skill.is_none() {
+        if let Some(k) = SkillCategory::ALL.into_iter().find_map(|c| s.skills.iter().find(|k| s.skill_category(k) == c)).cloned() { s.selected_skill = Some(k.id()); s.load_skill_body(&k); }
+    }
     let avail = ui.available_rect_before_wrap();
     let list_w = (avail.width() * 0.5).clamp(320.0, 560.0);
     let lr = egui::Rect::from_min_size(avail.min, vec2(list_w, avail.height()));
     let dr = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(lr.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
-    ui.painter().rect_filled(egui::Rect::from_min_size(avail.min, vec2(avail.width(), 1.0)), 0.0, HAIRLINE);
     // A skill folder or .zip dropped anywhere on this tab installs it (not a chat attachment, see main.rs's
     // drop handler) — the whole panel highlights while something is being dragged over the window, so it is
     // obvious this screen is a drop target at all, not just a list.
@@ -46,6 +49,7 @@ fn skills(ui: &mut Ui, s: &mut State) {
         pp.text(card.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "A folder with a SKILL.md, or a .zip of one", t::ui(10.5), TEXT3);
     }
     let mut l = ui.new_child(egui::UiBuilder::new().max_rect(lr.shrink2(vec2(0.0, 1.0))));
+    l.set_clip_rect(lr.shrink2(vec2(0.0, 1.0)).intersect(ui.clip_rect()));
     egui::ScrollArea::vertical().id_salt("skills").auto_shrink([false, false]).show(&mut l, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 14, top: 12, bottom: 20 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -77,14 +81,16 @@ fn skills(ui: &mut Ui, s: &mut State) {
                 let list: Vec<_> = s.skills.iter().filter(|k| s.skill_category(k) == c).cloned().collect();
                 if list.is_empty() { continue; }
                 ui.add_space(8.0);
-                w::eyebrow_c(ui, &format!("{} · {}", state::cat_title(c), list.len()), category(&state::cat_raw(c)));
+                w::text(ui, format!("{}  {}", state::cat_title(c), list.len()), t::ui_m(11.5), category(&state::cat_raw(c)));
                 ui.add_space(4.0);
                 for k in list {
                     let id = k.id();
                     let enabled = !s.settings.disabled_skills.contains(&id);
                     let sel = s.selected_skill.as_deref() == Some(id.as_str());
-                    let fill = if sel { RAISED2 } else { RAISED };
-                    let resp = egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
+                    // The switch shows on the row in use and wherever a skill is off.
+                    let row_id = Id::new(("skill-row", &id));
+                    let near = ui.data(|d| d.get_temp::<bool>(row_id)).unwrap_or(false);
+                    let resp = egui::Frame::new().fill(if sel { RAISED2 } else if near { BASE } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let avail = ui.available_width() - 44.0;
@@ -93,18 +99,18 @@ fn skills(ui: &mut Ui, s: &mut State) {
                                 ui.horizontal(|ui| {
                                     w::text(ui, &k.name, t::ui_m(12.5), if enabled { TEXT } else { TEXT4 });
                                     if k.always { w::chip(ui, "always", WARM, false); }
-                                    w::chip(ui, k.origin.raw(), TEXT3, false);
+                                    if k.origin.raw() != "core" { w::chip(ui, k.origin.raw(), TEXT3, false); }
                                 });
                                 w::clamp(ui, &k.description, t::ui(11.0), if enabled { TEXT3 } else { TEXT4 }, 2);
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let mut on = enabled;
-                                if w::switch(ui, &mut on).on_hover_text(if enabled { "Enabled: agents may load it" } else { "Disabled" }).changed() { s.toggle_skill(&k); }
+                                if (near || sel || !enabled) && w::switch(ui, &mut on).on_hover_text(if enabled { "Enabled: agents may load it" } else { "Disabled" }).changed() { s.toggle_skill(&k); }
                             });
                         });
                     }).response.interact(Sense::click());
+                    ui.data_mut(|d| d.insert_temp(row_id, resp.contains_pointer()));
                     if resp.clicked() { s.selected_skill = Some(id.clone()); s.load_skill_body(&k); }
-                    ui.add_space(4.0);
                 }
             }
         });
@@ -164,13 +170,14 @@ fn tools(ui: &mut Ui, s: &mut State) {
         ui.data_mut(|d| d.insert_temp(Id::new("tools-asked"), true));
         s.refresh_tools();
     }
-    w::hairline(ui);
     egui::ScrollArea::vertical().id_salt("tools").auto_shrink([false, false]).show(ui, |ui| {
         crate::widgets::snapshot_scroll_top(ui);
         egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 14, bottom: 24 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                w::wrap(ui, "Tools Tensile can drive. Installing runs the command shown, in the background. Each card says what it costs and whether its code is open.", t::ui(12.0), TEXT3);
+                ui.allocate_ui(vec2(ui.available_width() - 130.0, 10.0), |ui| {
+                    w::wrap(ui, "Tools Tensile can drive. Installing runs the command shown, in the background. Each card says what it costs and whether its code is open.", t::ui(12.0), TEXT3);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::quiet_small(ui, "Check again", TEXT2, true).clicked() { s.refresh_tools(); } });
             });
             ui.add_space(10.0);
@@ -178,14 +185,14 @@ fn tools(ui: &mut Ui, s: &mut State) {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for c in [Cost::Free, Cost::FreeTier, Cost::Paid] {
                     let n = TOOLS.iter().filter(|t| t.cost == c).count();
-                    w::chip(ui, &format!("{} · {n}", c.label()), cost_color(c), false);
+                    w::chip(ui, &format!("{}, {n}", c.label()), cost_color(c), false);
                 }
                 let open = TOOLS.iter().filter(|t| matches!(t.source, Source::Open(_))).count();
-                w::chip(ui, &format!("Open source · {open}"), TEXT2, false);
+                w::chip(ui, &format!("Open source, {open}"), TEXT2, false);
             });
             for group in TOOL_GROUPS {
                 ui.add_space(14.0);
-                w::eyebrow(ui, group);
+                w::label(ui, group);
                 ui.add_space(6.0);
                 for (i, tool) in TOOLS.iter().enumerate().filter(|(_, t)| t.group == group) {
                     let installed = s.tool_installed.get(tool.id).cloned();
@@ -194,10 +201,10 @@ fn tools(ui: &mut Ui, s: &mut State) {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             w::agent_glyph(ui, tool.name, 30.0);
-                            let avail = ui.available_width() - 190.0;
+                            let avail = ui.available_width() - 140.0;
                             ui.allocate_ui_with_layout(vec2(avail, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     w::text(ui, tool.name, t::ui_m(13.0), TEXT);
                                     let ver = s.cli_versions.get(tool.id).filter(|_| matches!(installed, Some(Some(_))));
                                     match &installed {
@@ -257,12 +264,13 @@ pub fn open_in_terminal(cmd: &str) {
 
 fn models(ui: &mut Ui, s: &mut State) {
     s.ensure_assessments();
-    w::hairline(ui);
     egui::ScrollArea::vertical().id_salt("models").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 14, bottom: 24 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                w::wrap(ui, "Everything Tensile found on this Mac: agent CLIs, local model servers, cloud APIs with a key.", t::ui(12.0), TEXT3);
+                ui.allocate_ui(vec2(ui.available_width() - 110.0, 10.0), |ui| {
+                    w::wrap(ui, "Everything Tensile found on this Mac: agent CLIs, local model servers, cloud APIs with a key.", t::ui(12.0), TEXT3);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if s.discovering { w::thinking_orb(ui, 16.0, w::OrbState::Searching, Some(ACCENT)).on_hover_text("Looking for agents…"); } else if w::quiet_small(ui, "Refresh", TEXT, true).clicked() { s.refresh_agents(); }
                 });
@@ -277,7 +285,7 @@ fn models(ui: &mut Ui, s: &mut State) {
                 let list: Vec<_> = s.agents.iter().filter(|a| a.kind == kind).cloned().collect();
                 if list.is_empty() { continue; }
                 ui.add_space(14.0);
-                let er = w::eyebrow(ui, &format!("{} · {}", kind.title(), list.iter().filter(|a| a.available).count()));
+                let er = w::label(ui, &format!("{}, {}", kind.title(), list.iter().filter(|a| a.available).count()));
                 // The snapshot driver asks for the local models to be scrolled into view once.
                 if kind == AgentKind::Local && ui.data_mut(|d| d.remove_temp::<bool>(Id::new("scroll-local-models"))).unwrap_or(false) { er.scroll_to_me(Some(egui::Align::TOP)); }
                 ui.add_space(6.0);
@@ -295,8 +303,8 @@ fn models(ui: &mut Ui, s: &mut State) {
                                     if !a.available { w::chip(ui, "unavailable", AMBER, false); }
                                     if let Some(p) = &a.params { w::chip(ui, p, TEXT3, false); }
                                 });
-                                let mut sub = format!("{} · {}", a.family, if a.model == "default" { "default model" } else { &a.model });
-                                if let Some(b) = a.size_bytes { sub.push_str(&format!(" · {}", bridge::fmt_bytes(b as i64))); }
+                                let mut sub = format!("{}, {}", a.family, if a.model == "default" { "default model" } else { &a.model });
+                                if let Some(b) = a.size_bytes { sub.push_str(&format!(", {}", bridge::fmt_bytes(b as i64))); }
                                 w::trunc(ui, sub, t::mono(9.0), TEXT3);
                                 if let Some(n) = a.status_note.as_ref().or(a.detail.as_ref()) { w::wrap(ui, n, t::ui(10.5), TEXT4); }
                                 if a.kind == AgentKind::Local { assessment_line(ui, s, &a.id); }
@@ -318,7 +326,6 @@ fn models(ui: &mut Ui, s: &mut State) {
 
 fn usage(ui: &mut Ui, s: &mut State) {
     s.load_usage();
-    w::hairline(ui);
     egui::ScrollArea::vertical().id_salt("usage").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 14, bottom: 24 }).show(ui, |ui| {
             ui.set_width(ui.available_width().min(980.0));
@@ -331,7 +338,7 @@ fn usage(ui: &mut Ui, s: &mut State) {
                 });
             });
             ui.add_space(14.0);
-            w::eyebrow(ui, "Plan limits");
+            w::label(ui, "Plan limits");
             ui.add_space(8.0);
             views::quota::cards(ui, s);
             ui.add_space(18.0);
@@ -347,7 +354,7 @@ fn usage(ui: &mut Ui, s: &mut State) {
                 }
             });
             ui.add_space(16.0);
-            w::eyebrow(ui, "Usage by model, today");
+            w::label(ui, "Usage by model, today");
             ui.add_space(6.0);
             if rows.is_empty() { w::text(ui, "No runs recorded today.", t::ui(12.0), TEXT3); return; }
             let cols = [0.44, 0.12, 0.15, 0.15, 0.14];
@@ -370,13 +377,13 @@ fn row(ui: &mut Ui, wdt: f32, cols: &[f32], cells: &[String], head: bool) {
     }
 }
 
-/// "Apple M3 Max · 64 GB · 48 GB free now · ~400 GB/s" above the model list (from the advisor's MachineInfo).
+/// "Apple M3 Max, 64 GB, 48 GB free now, ~400 GB/s" above the model list (from the advisor's MachineInfo).
 fn machine_line(ui: &mut Ui, s: &State) {
     let Some((Some(m), _)) = &s.assessments else { if s.assessing { ui.add_space(6.0); w::text(ui, "Measuring this Mac…", t::mono(9.5), TEXT4); } return };
     let gb = |b: f64| format!("{:.0} GB", b / 1e9);
-    let bw = crate::bridge::g("advisor::MachineInfo::bandwidth_gbs", || m.bandwidth_gbs()).map(|x| format!(" · ~{x:.0} GB/s")).unwrap_or_default();
+    let bw = crate::bridge::g("advisor::MachineInfo::bandwidth_gbs", || m.bandwidth_gbs()).map(|x| format!(", ~{x:.0} GB/s")).unwrap_or_default();
     ui.add_space(6.0);
-    w::text(ui, format!("{} · {} memory · {} free now · {} for models{bw}", m.chip, gb(m.total_bytes), gb(m.available_bytes), gb(m.gpu_budget_bytes)), t::mono(9.5), TEXT3);
+    w::text(ui, format!("{}, {} memory, {} free now, {} for models{bw}", m.chip, gb(m.total_bytes), gb(m.available_bytes), gb(m.gpu_budget_bytes)), t::mono(9.5), TEXT3);
 }
 
 /// A local model's fit on this Mac: fits or not, expected tokens/s, and the problem when it can't be suggested.

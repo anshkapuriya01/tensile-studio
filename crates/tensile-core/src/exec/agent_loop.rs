@@ -14,7 +14,7 @@ pub const EMPTY_REPLY_NUDGE: &str = "You stopped without replying. If the task i
 
 fn context(req: &RunRequest, rec: &RunRecorder) -> ToolContext {
     ToolContext { workspace: req.workspace.clone(), permission: req.permission, env: req.extra_env.clone(), recorder: Some(rec.clone()),
-                  optional_tools: req.optional_tools.clone() }
+                  optional_tools: req.optional_tools.clone(), hub: req.hub.clone() }
 }
 
 async fn run_tool(id: &str, name: &str, arguments: &str, req: &RunRequest, rec: &RunRecorder) -> ToolOutput {
@@ -147,7 +147,7 @@ impl OaStep {
 
 /// Tools in the OpenAI function format.
 pub fn openai_tools(req: &RunRequest) -> Vec<Value> {
-    tools::available(req.permission, &req.optional_tools).into_iter()
+    tools::for_run(req).into_iter()
         .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}})).collect()
 }
 
@@ -160,7 +160,7 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
     rec.set_env("endpoint", &url);
     rec.set_env("tools", "on");
     let mut last_text: String;
-    let mut nudged = false;
+    let (mut nudged, mut effort) = (false, true);
     let budget = crate::compaction::loop_budget(&req.agent);
     // No step cap: the loop ends when the model stops calling tools, or when the run is stopped (the task is dropped).
     let mut step = 0usize;
@@ -173,6 +173,7 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
         let mut body = json!({"model": model, "messages": messages, "stream": true, "stream_options": {"include_usage": true},
                               "tools": tools, "tool_choice": "auto"});
         if let Some(m) = req.max_tokens { body[if req.agent.provider_id == "openai" { "max_completion_tokens" } else { "max_tokens" }] = json!(m); }
+        if effort { http::openai_effort(req, &mut body); }
         let mut h = headers.clone();
         if req.agent.provider_id == "openrouter" { body["usage"] = json!({"include": true}); h.insert("X-Title".into(), "Tensile Studio".into()); }
         let call = rec.api_start(&format!("POST /chat/completions (step {step})"), "POST", &url, Some(model));
@@ -186,6 +187,13 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
             Ok(()) => {}
             Err(ExecError::Http { status, message }) => {
                 rec.api_end(call, Some(status as i64), None, None, Some(&message));
+                if effort && status == 400 && req.effort.is_some() && ["effort", "reasoning", "think"].iter().any(|w| message.to_lowercase().contains(w)) {
+                    rec.event("note", "Effort not applied", Some(&format!("{model} didn't accept it: {message}")));
+                    rec.set_env("effort", "model default");
+                    effort = false;
+                    step -= 1;
+                    continue;
+                }
                 if step == 1 && is_tool_rejection(status, &message) { return Ok(false); }
                 return Err(err(format!("{} {status}: {message}", req.agent.family)));
             }
@@ -346,7 +354,7 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder, key: &str) -> ExecRe
     let url = format!("{base}/v1/messages");
     let mut messages: Vec<Value> = req.history.iter().map(|t| json!({"role": t.role, "content": t.text})).collect();
     messages.push(json!({"role": "user", "content": http::anthropic_content(req)}));
-    let mut tools: Vec<Value> = tools::available(req.permission, &req.optional_tools).into_iter()
+    let mut tools: Vec<Value> = tools::for_run(req).into_iter()
         .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.parameters})).collect();
     // Prompt caching: the tools and the system prompt are the stable prefix of every step.
     if let Some(last) = tools.last_mut() { last["cache_control"] = json!({"type": "ephemeral"}); }
@@ -367,6 +375,7 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder, key: &str) -> ExecRe
         }
         let mut body = json!({"model": req.agent.model, "max_tokens": max_tokens, "stream": true, "messages": messages, "tools": tools});
         if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) { body["system"] = json!([{"type": "text", "text": s, "cache_control": {"type": "ephemeral"}}]); }
+        if let Some(e) = &req.effort { body["output_config"] = json!({"effort": e}); }
         if thinking { body["thinking"] = json!({"type": "enabled", "budget_tokens": 6_000.min(max_tokens / 2)}); }
         let call = rec.api_start(&format!("POST /v1/messages (step {step})"), "POST", &url, Some(&req.agent.model));
         let mut st = AnStep::new(call, false);
@@ -650,6 +659,20 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_effort_is_dropped_and_the_run_goes_on() {
+        let answer = sse(&[json!({"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]})]);
+        let (base, bodies) = mock_server(vec![(400, "application/json", r#"{"error":{"message":"Unsupported value: reasoning_effort"}}"#.into()), (200, "text/event-stream", answer)]).await;
+        let rec = recorder(lm_agent(), "/w");
+        let mut req = RunRequest::new(lm_agent(), "hi".into(), None, "/tmp".into(), PermissionMode::ReadOnly);
+        req.effort = Some("xhigh".into());
+        assert!(openai(&req, &rec, &base, "m", BTreeMap::new()).await.unwrap());
+        assert_eq!(bodies.lock()[0]["reasoning_effort"], "xhigh");
+        assert!(bodies.lock()[1].get("reasoning_effort").is_none());
+        let run = rec.snapshot();
+        assert_eq!((run.final_answer.as_deref(), run.environment["effort"].as_str()), (Some("Hi."), "model default"));
+    }
+
+    #[tokio::test]
     async fn openai_loop_reports_tool_rejection_for_fallback() {
         let (base, _) = mock_server(vec![(400, "application/json", r#"{"error":{"message":"This model does not support tools"}}"#.into())]).await;
         let rec = recorder(lm_agent(), "/w");
@@ -665,7 +688,8 @@ pub(crate) mod tests {
         let mut agent = AgentDescriptor::new("anthropic:s", "S", "Anthropic", AgentKind::Cloud, Backend::Anthropic, "claude-sonnet-5-5", "anthropic");
         agent.base_url = Some(base);
         let rec = recorder(agent.clone(), &ws.path().to_string_lossy());
-        let req = RunRequest::new(agent, "make hello".into(), Some("sys".into()), ws.path().to_path_buf(), PermissionMode::WorkspaceWrite);
+        let mut req = RunRequest::new(agent, "make hello".into(), Some("sys".into()), ws.path().to_path_buf(), PermissionMode::WorkspaceWrite);
+        req.effort = Some("max".into());
         anthropic(&req, &rec, "sk-ant-test-key-123").await.unwrap();
         assert_eq!(std::fs::read_to_string(ws.path().join("hello.txt")).unwrap(), "hi\n");
         let run = rec.snapshot();
@@ -673,6 +697,7 @@ pub(crate) mod tests {
         assert_eq!((run.usage.input, run.usage.output, run.usage.cache_read, run.usage.cache_write), (42, 96, 2048, 2048));
         let b = bodies.lock();
         assert_eq!(b[0]["thinking"]["type"], "enabled");
+        assert_eq!(b[0]["output_config"]["effort"], "max");
         assert_eq!(b[0]["system"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(b[0]["tools"].as_array().unwrap().last().unwrap()["cache_control"]["type"], "ephemeral");
         let msgs = b[1]["messages"].as_array().unwrap();

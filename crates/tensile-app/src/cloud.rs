@@ -450,6 +450,15 @@ impl State {
             return;
         }
         let agent = p.get("agent").and_then(|v| v.as_str()).filter(|a| self.agent(Some(a)).is_some_and(|x| x.available)).map(String::from);
+        // While Grok Bot works for Tensile, a message from outside can't give it more: it may be its own, and would go round.
+        let who = agent.clone().or_else(|| match p.get("thread").and_then(|v| v.as_str()) {
+            Some(t) => self.project_runs(&p).and_then(|rs| rs.iter().filter(|r| r.thread() == t).max_by_key(|r| r.started_at)).map(|r| r.agent.id.clone()),
+            None => self.agent_for(None, &message).map(|a| a.id),
+        });
+        if who.as_deref() == Some(tc::exec::grok_bot::AGENT_ID) && tc::exec::grok_bot::busy() {
+            let _ = call.reply.send(Err("Grok Bot is already working for Tensile Studio. Wait for its answer, or pick another agent.".into()));
+            return;
+        }
         let before: HashSet<String> = self.all_runs().map(|r| r.id.clone()).collect();
         let thread = p.get("thread").and_then(|v| v.as_str()).map(String::from);
         let result: Result<(), String> = match &thread {
@@ -504,7 +513,7 @@ pub fn status_line(s: &State) -> (String, egui_color::Kind) {
     match &s.cloud.status {
         Some(Status::Online) => {
             let n = s.cloud.host.as_ref().map(|h| h.clients.lock().len()).unwrap_or(0);
-            (if n > 0 { format!("Online · {n} browser{} connected", if n == 1 { "" } else { "s" }) } else { "Online · reachable from your browser".into() }, Good)
+            (if n > 0 { format!("Online, {n} browser{} connected", if n == 1 { "" } else { "s" }) } else { "Online, reachable from your browser".into() }, Good)
         }
         Some(Status::Connecting) | None => ("Connecting…".into(), Warn),
         Some(Status::Retrying(why)) => (format!("Reconnecting ({why})"), Warn),

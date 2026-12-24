@@ -66,6 +66,7 @@ pub fn follow_up(message: &str, history: &[Turn], resumed: bool, c: &PromptConte
 
 pub fn system(c: &PromptContext, earlier: &[Turn]) -> String {
     let mode = c.mode.unwrap_or_else(|| c.agent.prompt_mode());
+    if c.agent.backend == crate::model::Backend::GrokBot { return grok_bot(c); }
     let mut s = identity(&c.workspace);
     s += &format!("\n\n{}", tools(mode));
     s += &format!("\n\n{}", memory(mode));
@@ -93,6 +94,18 @@ pub fn system(c: &PromptContext, earlier: &[Turn]) -> String {
     if mode == PromptMode::Plain { s += &format!("\n\n{}", plain_delivery(&c.workspace)); }
     s += &format!("\n\n{}", environment(&c.workspace));
     s
+}
+
+/// Grok Bot has its own instructions, tools and computer: it gets only what it can't know, the project and how files come back.
+fn grok_bot(c: &PromptContext) -> String {
+    let mut s = String::from("The user works on this project in Tensile Studio on their Mac. You can't open that folder from your computer: what you need of it is below. \
+Only return files when the task is about the project's files; otherwise just answer.");
+    if !c.selected_skills.is_empty() { s += &format!("\n\n# Guidance for this work\n{}", c.selected_skills); }
+    if c.notes.iter().any(|n| n == TITLE_NOTE) { s += &format!("\n\n{TITLE_NOTE}"); }
+    let att = crate::attachments::prompt_section(&c.attachments, false, &c.workspace);
+    if !att.is_empty() { s += &format!("\n\n{}", att.trim()); }
+    if let Some(sum) = c.summary.as_ref().filter(|x| !x.trim().is_empty()) { s += &format!("\n\n{}", crate::compaction::prompt_section(sum)); }
+    s + &format!("\n\n{}", plain_delivery(&c.workspace))
 }
 
 fn identity(ws: &Path) -> String {

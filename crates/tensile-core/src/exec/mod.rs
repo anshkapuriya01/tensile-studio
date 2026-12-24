@@ -9,7 +9,9 @@ use std::path::PathBuf;
 pub mod tools;
 pub mod agent_loop;
 pub mod cli;
+pub mod effort;
 pub mod grok;
+pub mod grok_bot;
 pub mod http;
 pub mod local_servers;
 
@@ -33,13 +35,19 @@ pub struct RunRequest {
     pub history: Vec<ChatTurn>,
     pub use_tools: bool,
     pub optional_tools: BTreeSet<String>,
+    /// The user's connectors; `execute` opens the enabled ones into `hub`.
+    pub connectors: Vec<crate::mcp::Connector>,
+    pub hub: Option<std::sync::Arc<crate::mcp::Hub>>,
+    /// How hard the model should think, one of the agent's `efforts`; None leaves it to the model.
+    pub effort: Option<String>,
 }
 
 impl RunRequest {
     pub fn new(agent: AgentDescriptor, prompt: String, system: Option<String>, workspace: PathBuf, permission: PermissionMode) -> Self {
         RunRequest { agent, prompt, system, workspace, permission, timeout_secs: 0.0, api_key: None, max_tokens: None,
             extra_read_dirs: vec![], allowed_tools: vec![], images: vec![], image_files: vec![], resume_session_id: None,
-            extra_env: BTreeMap::new(), history: vec![], use_tools: true, optional_tools: BTreeSet::new() }
+            extra_env: BTreeMap::new(), history: vec![], use_tools: true, optional_tools: BTreeSet::new(),
+            connectors: vec![], hub: None, effort: None }
     }
     /// System and user prompt in one string, for backends without a separate system field.
     pub fn combined_prompt(&self) -> String {
@@ -85,7 +93,7 @@ impl Drop for CancelGuard {
 
 /// Runs the request to completion, recording everything; sets the final status. Cancel by dropping/aborting the
 /// task (the child process is killed and the run is marked cancelled).
-pub async fn execute(req: RunRequest, rec: RunRecorder) {
+pub async fn execute(mut req: RunRequest, rec: RunRecorder) {
     rec.start();
     // Keys never land in the run log.
     let mut secrets: Vec<String> = req.api_key.iter().cloned().collect();
@@ -94,13 +102,46 @@ pub async fn execute(req: RunRequest, rec: RunRecorder) {
         if k.ends_with("_KEY") || k.ends_with("TOKEN") || k.ends_with("SECRET") { secrets.push(v.clone()); }
     }
     if !secrets.is_empty() { rec.add_secrets(secrets); }
+    if let Some(e) = &req.effort { rec.set_env("effort", e); }
     let mut guard = CancelGuard(Some(rec.clone()));
+    // Lives as long as the run: dropping it closes the agent's way to the connectors.
+    let _gateway = open_connectors(&mut req, &rec).await;
     let result = dispatch(&req, &rec).await;
     guard.0 = None;
     match result {
         Ok(()) => rec.finish(),
         Err(ExecError::Cancelled) => rec.finish_with(RunStatus::Cancelled, Some("Stopped")),
         Err(e) => rec.finish_with(RunStatus::Failed, Some(&friendly(&e, &req.agent))),
+    }
+}
+
+/// Connects the run to the user's connectors: `req.hub` for the built-in tool loop, a gateway for agent CLIs. A
+/// connector that can't be reached is noted in the run and left out.
+async fn open_connectors(req: &mut RunRequest, rec: &RunRecorder) -> Option<crate::mcp::gateway::Gateway> {
+    use crate::mcp::{gateway, Hub, Secrets};
+    let on: Vec<_> = req.connectors.iter().filter(|c| c.enabled).cloned().collect();
+    let cli = req.agent.kind == crate::model::AgentKind::CliAgent;
+    if on.is_empty() || !req.use_tools || !(cli || req.agent.supports_tools()) { return None; }
+    rec.event("status", "Connecting connectors", Some(&on.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+    let hub = Hub::open(&on, &req.workspace, req.permission, &req.extra_env).await;
+    rec.add_secrets(on.iter().flat_map(|c| Secrets::load(&c.id).values()).collect());
+    for (name, why) in &hub.problems { rec.event("error", &format!("{name} isn't available for this run"), Some(why)); }
+    if let Some(note) = crate::mcp::prompt_note(&on, &hub, &req.agent) {
+        req.system = Some(match req.system.take() { Some(s) => format!("{s}\n\n{note}"), None => note });
+    }
+    if hub.is_empty() { return None; }
+    rec.set_env_list("connectors", &hub.summary().iter().map(|(n, k)| format!("{n} ({k} tools)")).collect::<Vec<_>>());
+    let hub = std::sync::Arc::new(hub);
+    req.hub = Some(hub.clone());
+    if !cli { return None; }
+    match gateway::start(hub).await {
+        Ok(g) => {
+            rec.add_secrets(vec![g.token.clone()]);
+            req.extra_env.insert(gateway::URL_VAR.into(), g.url.clone());
+            req.extra_env.insert(gateway::TOKEN_VAR.into(), g.token.clone());
+            Some(g)
+        }
+        Err(e) => { rec.event("error", "Connectors aren't available for this run", Some(&e.to_string())); None }
     }
 }
 
@@ -112,6 +153,7 @@ async fn dispatch(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
         Backend::Opencode => cli::opencode(req, rec).await,
         Backend::GeminiCli => cli::gemini_cli(req, rec).await,
         Backend::GrokBuild => grok::grok_build(req, rec).await,
+        Backend::GrokBot => grok_bot::grok_bot(req, rec).await,
         Backend::CustomCli => cli::custom(req, rec).await,
         Backend::Airllm => cli::airllm(req, rec).await,
         Backend::OpenAiCompatible => http::openai_compatible(req, rec).await,

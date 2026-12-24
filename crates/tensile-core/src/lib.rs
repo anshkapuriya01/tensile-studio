@@ -28,6 +28,7 @@ pub mod ponytail;
 pub mod obscura;
 pub mod cli_versions;
 pub mod cloud;
+pub mod mcp;
 // execution
 pub mod shell;
 pub mod recorder;

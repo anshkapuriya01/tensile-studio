@@ -14,6 +14,7 @@ mod cloud;
 mod terminal;
 mod icons;
 mod anim;
+mod shapes;
 mod logos;
 mod media;
 
@@ -47,7 +48,7 @@ impl App {
 }
 
 pub fn section_named(s: &str) -> Option<Section> {
-    Some(match s.to_lowercase().as_str() { "home" => Section::Home, "changes" => Section::Changes, "pulls" | "prs" => Section::Pulls, "runs" => Section::Runs, "library" => Section::Library, "cloud" => Section::Cloud, "settings" => Section::Settings, _ => return None })
+    Some(match s.to_lowercase().as_str() { "home" => Section::Home, "changes" => Section::Changes, "pulls" | "prs" => Section::Pulls, "runs" => Section::Runs, "library" => Section::Library, "connectors" => Section::Connectors, "cloud" => Section::Cloud, "settings" => Section::Settings, _ => return None })
 }
 
 impl State {
@@ -71,7 +72,8 @@ fn shortcuts(ctx: &egui::Context, s: &mut State) {
     if sc(cmd, Key::Num3) && s.workspace.is_some() { s.section = Section::Pulls; }
     if sc(cmd, Key::Num4) && s.workspace.is_some() { s.section = Section::Runs; }
     if sc(cmd, Key::Num5) { s.section = Section::Library; }
-    if sc(cmd, Key::Num6) { s.section = Section::Cloud; s.cloud_refresh(); }
+    if sc(cmd, Key::Num6) { s.section = Section::Connectors; }
+    if sc(cmd, Key::Num7) { s.section = Section::Cloud; s.cloud_refresh(); }
     if sc(cmd, Key::Comma) { s.section = Section::Settings; }
     if sc(cmd, Key::T) { s.new_chat(); }
     if sc(cmd_shift, Key::O) { s.show_clone = true; }
@@ -115,6 +117,10 @@ fn paste_files(ctx: &egui::Context, s: &mut state::State) {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(p) = self.snap.as_ref().and_then(|_| snapshot::pointer()) { raw.events.push(egui::Event::PointerMoved(p)); }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // TENSILE_FPS=1 prints frames per second and what asked for the repaint (for finding idle redraws).
         if std::env::var_os("TENSILE_FPS").is_some() {
@@ -172,6 +178,7 @@ impl eframe::App for App {
                 Section::Pulls => views::pulls::show(ui, s),
                 Section::Runs => views::runs::show(ui, s),
                 Section::Library => views::library::show(ui, s),
+                Section::Connectors => views::connectors::show(ui, s),
                 Section::Cloud => views::cloud::show(ui, s),
                 Section::Settings => views::settings::show(ui, s),
             }
@@ -211,12 +218,12 @@ fn main() -> eframe::Result<()> {
         .with_title("Tensile Studio")
         .with_app_id("app.tensile.studio.rs")
         // TENSILE_WINDOW=WxH (snapshot checks of long pages) overrides the starting size.
-        .with_inner_size(std::env::var("TENSILE_WINDOW").ok().and_then(|v| { let (w, h) = v.split_once('x')?; Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]) }).unwrap_or([1480.0, 920.0]))
+        .with_inner_size(snapshot::window_size().unwrap_or([1480.0, 920.0]))
         .with_min_inner_size([1180.0, 740.0])
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false)
         .with_drag_and_drop(true);
-    let opts = eframe::NativeOptions { viewport: vp, persist_window: true, ..Default::default() };
+    let opts = eframe::NativeOptions { viewport: vp, persist_window: std::env::var_os("TENSILE_WINDOW").is_none(), ..Default::default() };
     eframe::run_native("Tensile Studio", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

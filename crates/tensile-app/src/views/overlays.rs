@@ -103,7 +103,7 @@ pub fn rename(ctx: &egui::Context, s: &mut State) {
     let resp = egui::Modal::new(egui::Id::new("rename-chat")).backdrop_color(egui::Color32::from_black_alpha(110))
         .frame(egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(16)).inner_margin(egui::Margin::same(20))).show(ctx, |ui| {
         ui.set_width(400.0);
-        w::eyebrow(ui, "Rename chat");
+        w::label(ui, "Rename chat");
         ui.add_space(8.0);
         let r = ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new("rename-chat-input")).font(t::ui(14.0)).desired_width(f32::INFINITY).char_limit(60));
         if ui.memory(|m| m.focused().is_none()) { r.request_focus(); }
@@ -158,19 +158,18 @@ pub fn permission(ctx: &egui::Context, s: &mut State) {
     let mut decision = None;
     egui::Area::new(Id::new("perm-card")).order(egui::Order::Foreground).anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0)).show(ctx, |ui| {
         egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(22))
-            .stroke(egui::Stroke::new(1.0_f32, alpha(AMBER, 0.45)))
             .shadow(egui::epaint::Shadow { offset: [0, 16], blur: 40, spread: 0, color: Color32::from_black_alpha(160) }).show(ui, |ui| {
             ui.set_width(520.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
-                w::status_dot(ui, AMBER, 7.0, true);
+                icons::glyph(ui, Ic::Shield, 18.0, AMBER);
                 w::text(ui, format!("{} wants {}", req.agent.clone().unwrap_or_else(|| "An agent".into()), state::ctl_title(req.kind).to_lowercase()), t::ui_b(14.0), TEXT);
                 if more > 0 { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::chip(ui, &format!("+{more} waiting"), AMBER, false); }); }
             });
             w::wrap(ui, state::ctl_detail(req.kind), t::ui(12.0), TEXT2);
             if let Some(tt) = &thread { views::kv(ui, "Chat", tt); }
             if let Some(ws) = &req.workspace { views::kv(ui, "Project", &bridge::tilde(ws)); }
-            w::eyebrow(ui, "What it will do");
+            w::label(ui, "What it will do");
             views::code_block(ui, Id::new(("perm-code", &req.id)), "", views::cut(&req.what, 6000));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -195,7 +194,7 @@ pub fn dialogs(ctx: &egui::Context, s: &mut State) {
             ui.spacing_mut().item_spacing.y = 10.0;
             w::text(ui, "New project", t::display(22.0), TEXT);
             w::wrap(ui, format!("A new folder in {}.", bridge::tilde(&s.settings.projects_any().to_string_lossy())), t::ui(12.0), TEXT3);
-            let r = w::field(ui, &mut s.new_project_name, "habit-tracker", t::ui(13.0), false, 400.0);
+            let r = w::field(ui, &mut s.new_project_name, "habit-tracker", t::ui(13.0), false, 420.0);
             if s.new_project_name.is_empty() { r.request_focus(); }
             ui.horizontal(|ui| { w::switch(ui, &mut s.new_project_git); w::text(ui, "Initialise git", t::ui(12.0), TEXT2); });
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -220,7 +219,7 @@ pub fn dialogs(ctx: &egui::Context, s: &mut State) {
             ui.spacing_mut().item_spacing.y = 10.0;
             w::text(ui, "Clone from GitHub", t::display(22.0), TEXT);
             w::wrap(ui, format!("owner/repo or a git URL. It is cloned into {}.", bridge::tilde(&s.settings.projects_any().to_string_lossy())), t::ui(12.0), TEXT3);
-            let r = w::field(ui, &mut s.clone_spec, "owner/repo", t::mono(12.5), false, 420.0);
+            let r = w::field(ui, &mut s.clone_spec, "owner/repo", t::mono(12.5), false, 440.0);
             if s.clone_spec.is_empty() { r.request_focus(); }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {

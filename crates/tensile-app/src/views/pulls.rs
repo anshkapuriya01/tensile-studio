@@ -166,9 +166,9 @@ fn pr_row(ui: &mut Ui, pr: &PullRequest, selected: bool) -> egui::Response {
     p.text(pos2(rect.left() + 10.0, rect.top() + 12.0), Align2::LEFT_CENTER, format!("#{}", pr.number), t::mono(10.0), TEXT3);
     p.galley(pos2(rect.left() + 56.0, rect.top() + 4.0), title, TEXT);
     let y = rect.bottom() - 14.0;
-    let label = state_label(pr).to_uppercase();
+    let label = state_label(pr);
     let c = state_color(pr);
-    let lg = w::galley(ui, &label, t::ui(9.0), c, 0.8);
+    let lg = w::galley(ui, &label, t::ui(10.0), c, 0.0);
     let chip = egui::Rect::from_min_size(pos2(rect.left() + 10.0, y - 8.0), lg.size() + vec2(14.0, 4.0));
     p.rect_filled(chip, soft(chip.height(), 26.0), mix(BASE, c, 0.13));
     p.galley(chip.center() - lg.size() / 2.0, lg, c);

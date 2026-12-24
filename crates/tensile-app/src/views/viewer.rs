@@ -64,14 +64,13 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
     if !ui.is_rect_visible(rect) { return action; }
     let ctx = ui.ctx().clone();
     let hover = resp.hovered();
-    let lift = crate::anim::spring(&ctx, resp.id.with("card-lift"), if hover { -3.0 } else { 0.0 }, crate::anim::BOUNCY);
-    let (sx, sy) = crate::anim::jelly(&ctx, resp.id, hover, resp.is_pointer_button_down_on(), true);
-    if resp.clicked() { crate::anim::squish(&ctx, resp.id, -4.0); }
-    let r = Rect::from_center_size(rect.center() + vec2(0.0, lift), vec2(cw * sx, ch * sy));
+    let lift = crate::anim::spring(&ctx, resp.id.with("card-lift"), if hover { -3.0 } else { 0.0 }, crate::anim::SMOOTH);
+    let k = crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on());
+    let r = Rect::from_center_size(rect.center() + vec2(0.0, lift), vec2(cw, ch) * k);
     let p = ui.painter();
     if hover { p.rect_filled(r.translate(vec2(0.0, 5.0)).shrink(4.0), CornerRadius::same(14), Color32::from_black_alpha(90)); }
     p.rect_filled(r, CornerRadius::same(12), if hover { LIFT } else { RAISED2 });
-    let thumb = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(r.width() - 10.0, th * sy));
+    let thumb = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(r.width() - 10.0, th * k));
     let k = media::kind(path);
     p.rect_filled(thumb, CornerRadius::same(8), BASE);
     match k {
@@ -113,7 +112,7 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
     // Video: a play disc; video and audio: their length.
     if k == K::Video {
         let c = thumb.center();
-        let grow = crate::anim::spring(&ctx, resp.id.with("disc"), if hover { 1.18 } else { 1.0 }, crate::anim::WOBBLE);
+        let grow = crate::anim::spring(&ctx, resp.id.with("disc"), if hover { 1.18 } else { 1.0 }, crate::anim::SMOOTH);
         p.circle_filled(c, 13.0 * grow, Color32::from_black_alpha(170));
         icons::at(p, c + vec2(1.5, 0.0), 12.0 * grow, Ic::Play, TEXT);
     }
@@ -125,7 +124,7 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
             p.galley(br.min + vec2(3.0, 1.5), g, TEXT);
         }
     }
-    // Name and kind · size.
+    // Name and kind, size.
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut job = w::job(&name, t::ui_m(10.5), TEXT, 0.0);
     job.wrap.max_width = r.width() - 14.0;
@@ -136,7 +135,7 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
     let ty = thumb.bottom() + 5.0;
     p.galley(pos2(r.left() + 7.0, ty), ng, TEXT);
     let size = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
-    let meta = format!("{} · {}", kind_label(path), crate::bridge::fmt_bytes(size));
+    let meta = format!("{}, {}", kind_label(path), crate::bridge::fmt_bytes(size));
     p.with_clip_rect(r.shrink(2.0)).text(pos2(r.left() + 7.0, ty + 16.0), egui::Align2::LEFT_TOP, meta, t::mono(8.5), TEXT4);
     // Remove: a small disc in the corner, shown on hover.
     if removable {
@@ -226,8 +225,8 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
     let k = media::kind(&path);
     let screen = ctx.content_rect();
     let size = vec2((screen.width() - 120.0).clamp(480.0, 1400.0), (screen.height() - 100.0).clamp(360.0, 1000.0));
-    // Slides up into place with a little bounce (no fade).
-    let rise = crate::anim::spring_from(ctx, Id::new("viewer-rise").with(&path), 40.0, 0.0, crate::anim::BOUNCY);
+    // Slides up into place (no fade).
+    let rise = crate::anim::spring_from(ctx, Id::new("viewer-rise").with(&path), 16.0, 0.0, crate::anim::SMOOTH);
     let resp = egui::Modal::new(Id::new("attachment-viewer")).backdrop_color(Color32::from_black_alpha(205))
         .frame(egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(0))
             .shadow(egui::epaint::Shadow { offset: [0, 24], blur: 60, spread: 0, color: Color32::from_black_alpha(200) }))
@@ -274,7 +273,7 @@ fn header(ui: &mut Ui, v: &mut Viewer, path: &Path, k: K, close: &mut bool) {
                 if k == K::Image { if let Some((iw, ih)) = media::image_size(path) { meta.push(format!("{iw} × {ih}")); } }
                 if matches!(k, K::Video | K::Audio) { if let Some(d) = media::duration(ui.ctx(), path) { meta.push(media::fmt_time(d)); } }
                 if k == K::Pdf { if let Some((_, n)) = media::pdf_pages(ui.ctx(), path) { meta.push(format!("{n} page{}", if n == 1 { "" } else { "s" })); } }
-                w::text(ui, meta.join(" · "), t::mono(9.5), TEXT3);
+                w::text(ui, meta.join(", "), t::mono(9.5), TEXT3);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -331,7 +330,7 @@ fn image_body(ui: &mut Ui, v: &mut Viewer, path: &Path, body: Rect) {
             } else {
                 let (r, resp) = ui.allocate_exact_size(body.size(), Sense::click());
                 let ir = fit(r, tex.size(), false);
-                let pop = crate::anim::spring_from(ui.ctx(), Id::new("img-pop").with(path), 0.92, 1.0, crate::anim::BOUNCY);
+                let pop = crate::anim::spring_from(ui.ctx(), Id::new("img-pop").with(path), 0.97, 1.0, crate::anim::SMOOTH);
                 let ir = Rect::from_center_size(ir.center(), ir.size() * pop);
                 ui.painter().add(egui::epaint::RectShape::filled(ir, CornerRadius::same(6), Color32::WHITE).with_texture(tex.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
                 let big = tex.size()[0] as f32 > ir.width() * ui.ctx().pixels_per_point() + 2.0;
@@ -361,7 +360,7 @@ fn player_body(ui: &mut Ui, v: &mut Viewer, path: &Path, body: Rect, k: K) {
         let paused = !player.playing();
         let k2 = crate::anim::pop(&ctx, Id::new("video-disc"), paused);
         if k2 > 0.02 {
-            let grow = crate::anim::spring(&ctx, Id::new("video-disc-hover"), if sresp.hovered() { 1.12 } else { 1.0 }, crate::anim::WOBBLE);
+            let grow = crate::anim::spring(&ctx, Id::new("video-disc-hover"), if sresp.hovered() { 1.12 } else { 1.0 }, crate::anim::SMOOTH);
             p.circle_filled(stage.center(), 34.0 * k2 * grow, Color32::from_black_alpha(180));
             icons::at(&p, stage.center() + vec2(3.0, 0.0), 26.0 * k2 * grow, Ic::Play, TEXT);
         }
@@ -402,7 +401,7 @@ fn player_body(ui: &mut Ui, v: &mut Viewer, path: &Path, body: Rect, k: K) {
     let mut frac = if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
     if let (Some(pp), true) = (sresp.interact_pointer_pos(), sresp.is_pointer_button_down_on()) { frac = ((pp.x - track.left()) / track.width()).clamp(0.0, 1.0); }
     p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, track.height())), CornerRadius::same(3), TEXT);
-    let knob = crate::anim::spring(c.ctx(), Id::new("scrub-knob"), if sresp.hovered() || sresp.dragged() { 7.5 } else { 5.0 }, crate::anim::WOBBLE);
+    let knob = crate::anim::spring(c.ctx(), Id::new("scrub-knob"), if sresp.hovered() || sresp.dragged() { 7.5 } else { 5.0 }, crate::anim::SMOOTH);
     p.circle_filled(pos2(track.left() + track.width() * frac, track.center().y), knob, TEXT);
     if (sresp.clicked() || sresp.drag_stopped()) && dur > 0.0 { player.seek(frac as f64 * dur); }
     if sresp.hovered() { c.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -416,17 +415,13 @@ fn player_body(ui: &mut Ui, v: &mut Viewer, path: &Path, body: Rect, k: K) {
     }
 }
 
-/// The round play/pause button: squashes when pressed, and the glyph flips with a spin.
+/// The round play/pause button.
 fn play_button(ui: &mut Ui, playing: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
     let ctx = ui.ctx().clone();
-    let (sx, sy) = crate::anim::jelly(&ctx, resp.id, resp.hovered(), resp.is_pointer_button_down_on(), true);
-    if resp.clicked() { crate::anim::squish(&ctx, resp.id, -6.0); crate::anim::kick(&ctx, resp.id.with("spin"), 18.0); }
-    let spin = crate::anim::spring(&ctx, resp.id.with("spin"), 0.0, crate::anim::WOBBLE);
-    let r = Rect::from_center_size(rect.center(), vec2(40.0 * sx, 40.0 * sy));
+    let r = Rect::from_center_size(rect.center(), vec2(40.0, 40.0) * crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on()));
     ui.painter().rect_filled(r, CornerRadius::same(20), ACCENT);
-    icons::paint_xf(ui.painter(), Rect::from_center_size(rect.center() + vec2(if playing { 0.0 } else { 1.5 }, 0.0), vec2(18.0, 18.0)),
-        if playing { Ic::Pause } else { Ic::Play }, INK, icons::Xf { rot: spin * 0.05, sx, sy });
+    icons::at(ui.painter(), rect.center() + vec2(if playing { 0.0 } else { 1.5 }, 0.0), 18.0, if playing { Ic::Pause } else { Ic::Play }, INK);
     if resp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp.on_hover_text(if playing { "Pause  space" } else { "Play  space" })
 }
@@ -492,7 +487,7 @@ fn document_body(ui: &mut Ui, path: &Path, body: Rect) {
         // Its text (MarkItDown's Markdown when it made one).
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            w::eyebrow(ui, "Text");
+            w::label(ui, "Text");
             ui.add_space(6.0);
             match media::document_text(&ctx, path) {
                 None => { w::text(ui, "Reading the text…", t::ui(11.5), TEXT3); }

@@ -35,8 +35,10 @@ pub const PERMISSIONS: &str = "tensile_permissions.py";
 pub const APPROVE: &str = "tensile_approve.py";
 /// Runs a command outside an agent's sandbox once the user allows it (the other agent CLIs).
 pub const RUN: &str = "tensile_run.py";
+/// Lists and runs connector tools for agent CLIs that take no MCP server for one run.
+pub const MCP: &str = "tensile_mcp.py";
 pub const MARKITDOWN: &str = crate::markdown::SCRIPT;
-pub const ALL_SCRIPTS: [&str; 8] = [WEB, BROWSER, COMPUTER, IMAGE, PERMISSIONS, APPROVE, RUN, MARKITDOWN];
+pub const ALL_SCRIPTS: [&str; 9] = [WEB, BROWSER, COMPUTER, IMAGE, PERMISSIONS, APPROVE, RUN, MCP, MARKITDOWN];
 
 fn manifest_file() -> PathBuf { crate::paths::skills_dir().join(".bundled_manifest") }
 fn hashes_file() -> PathBuf { crate::paths::skills_dir().join(".bundled_hashes") }

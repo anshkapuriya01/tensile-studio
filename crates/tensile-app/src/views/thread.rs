@@ -32,17 +32,24 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
 
     let mut conv = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     conv.set_clip_rect(scroll_rect.intersect(clip));
+    let mut here = 0;
     let snapshot_top = ui.data(|d| d.get_temp::<bool>(Id::new("snapshot-scroll-top"))).unwrap_or(false);
     egui::ScrollArea::vertical().id_salt(("thread", &th.id)).stick_to_bottom(!snapshot_top).auto_shrink([false, false]).show(&mut conv, |ui| {
         w::centered(ui, 860.0, 28.0, |ui| {
             crate::widgets::snapshot_scroll_top(ui);
             ui.add_space(24.0);
+            let jump: Option<usize> = ui.data_mut(|d| d.remove_temp(ruler_id(&th.id)));
             for (i, r) in runs.iter().enumerate() {
+                if jump == Some(i) { ui.scroll_to_cursor(Some(egui::Align::TOP)); }
+                let y = ui.cursor().top();
+                if y <= scroll_rect.center().y { here = i; }
                 turn(ui, s, r, i + 1 == runs.len());
                 ui.add_space(26.0);
             }
         });
     });
+
+    ruler(ui, s, &th.id, &runs, scroll_rect, here);
 
     // Laid out with room to grow (up to max_bottom) and measured; the clip keeps a one-pass overshoot invisible.
     let grow_rect = egui::Rect::from_min_size(bottom_rect.min, vec2(bottom_rect.width(), max_bottom.max(bottom_rect.height())));
@@ -68,6 +75,39 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     ui.advance_cursor_after_rect(full);
 }
 
+fn ruler_id(thread: &str) -> Id { Id::new(("ruler-jump", thread)) }
+
+/// The chat as a ruler down its right edge: a mark per message, longer near the pointer, with the message's first words.
+/// A click goes to it.
+fn ruler(ui: &mut Ui, s: &State, thread: &str, runs: &[Run], area: egui::Rect, here: usize) {
+    if runs.len() < 3 { return; }
+    let step = ((area.height() - 60.0) / runs.len() as f32).min(16.0);
+    if step < 3.0 { return; }
+    let half = step * runs.len() as f32 / 2.0;
+    let strip = egui::Rect::from_min_max(egui::pos2(area.right() - 40.0, area.center().y - half), egui::pos2(area.right() - 10.0, area.center().y + half));
+    let resp = ui.interact(strip, Id::new(("ruler", thread)), egui::Sense::click());
+    let power = if s.settings.magnify { 1.0 } else { 0.0 };
+    let lens = crate::shapes::lens(ui, Id::new(("ruler-lens", thread)), strip, power);
+    let hot = resp.hover_pos().map(|p| (((p.y - strip.top()) / step) as usize).min(runs.len() - 1));
+    let p = ui.painter();
+    for i in 0..runs.len() {
+        let y = strip.top() + step * (i as f32 + 0.5);
+        let near = (1.0 - ((y - lens.at.y) / 56.0).abs()).max(0.0);
+        let long = 9.0 + 19.0 * near * near * (3.0 - 2.0 * near) * lens.power;
+        let color = if i == here { WARM } else if hot == Some(i) { TEXT } else { mix(CANVAS, TEXT, 0.34) };
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(strip.right() - long, y - 1.0), egui::pos2(strip.right(), y + 1.0)), 1.0, color);
+    }
+    let Some(i) = hot else { return };
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    let line = runs[i].prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("Message").trim();
+    let g = w::galley(ui, &if line.chars().count() > 52 { format!("{}…", line.chars().take(51).collect::<String>()) } else { line.to_string() }, t::ui_m(12.0), INK, 0.0);
+    let y = strip.top() + step * (i as f32 + 0.5);
+    let plate = egui::Rect::from_min_max(egui::pos2(strip.left() - 12.0 - g.size().x - 20.0, y - 13.0), egui::pos2(strip.left() - 12.0, y + 13.0));
+    p.rect_filled(plate, CornerRadius::same(8), TEXT);
+    p.galley(plate.min + vec2(10.0, 13.0 - g.size().y / 2.0), g, INK);
+    if resp.clicked() { ui.data_mut(|d| d.insert_temp(ruler_id(thread), i)); ui.ctx().request_repaint(); }
+}
+
 fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]) {
     let last = runs.last().unwrap();
     egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 22, bottom: 14 }).show(ui, |ui| {
@@ -87,7 +127,6 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     w::text(ui, bridge::model_label(last), t::mono(9.5), TEXT4);
-                    w::text(ui, "·", t::mono(9.5), TEXT4);
                     w::text(ui, format!("{} context", bridge::fmt_tokens(ctx_tokens)), t::mono(9.5), if over { AMBER } else { TEXT4 })
                         .on_hover_text(format!("{} tokens used in this chat{}. The next message carries about {} tokens of conversation. {} at {} ({}% of {}'s window, at most {}).",
                             bridge::fmt_tokens(tokens), if cost > 0.0 { format!(" ({})", bridge::fmt_cost(Some(cost))) } else { String::new() },
@@ -119,7 +158,7 @@ fn compaction_divider(ui: &mut Ui, run: &Run) {
     let before = run.environment.get(compaction::BEFORE).and_then(|v| v.parse::<i64>().ok());
     let label = if live { "Compacting the conversation".to_string() }
         else if run.status == RunStatus::Succeeded && !compaction::summary_of(run).is_empty() {
-            match before { Some(b) => format!("Context compacted · {} → {} tokens", bridge::fmt_tokens(b), bridge::fmt_tokens(compaction::context_tokens(run))), None => "Context compacted".into() }
+            match before { Some(b) => format!("Context compacted, {} → {} tokens", bridge::fmt_tokens(b), bridge::fmt_tokens(compaction::context_tokens(run))), None => "Context compacted".into() }
         } else if run.status == RunStatus::Cancelled { "Compaction stopped".into() } else { format!("Compaction failed{}", run.error.as_ref().map(|e| format!(": {e}")).unwrap_or_default()) };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
@@ -134,7 +173,7 @@ fn compaction_divider(ui: &mut Ui, run: &Run) {
     let summary = compaction::summary_of(run);
     if !live && !summary.is_empty() {
         let id = Id::new(("compact", &run.id));
-        if w::disclosure(ui, id, "Summary the agent continues from", &format!("{} · {}", run.agent.short_name(), if compaction::is_native(run) { "Claude Code /compact" } else { "written summary" })) {
+        if w::disclosure(ui, id, "Summary the agent continues from", &format!("{}, {}", run.agent.short_name(), if compaction::is_native(run) { "Claude Code /compact" } else { "written summary" })) {
             egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 views::markdown(ui, id.with("md"), views::cut(&summary, 12_000));
@@ -265,7 +304,7 @@ fn thinking_box(ui: &mut Ui, run: &Run, live: bool) {
                 let glow = if live { 0.55 + 0.45 * ((ctx.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5) } else { 1.0 };
                 if live { ctx.request_repaint_after(std::time::Duration::from_millis(33)); }
                 crate::icons::glyph(ui, crate::icons::Ic::Bulb, 13.0, mix(fill, AMBER, glow));
-                w::eyebrow_c(ui, if live { "Thinking" } else { "Thought" }, AMBER);
+                w::text(ui, if live { "Thinking" } else { "Thought" }, t::ui_m(11.5), AMBER);
                 w::text(ui, format!("{} words", run.thinking.split_whitespace().count()), t::mono(9.0), mix(fill, AMBER, 0.6));
                 if !open {
                     let last = run.thinking.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -274,7 +313,7 @@ fn thinking_box(ui: &mut Ui, run: &Run, live: bool) {
                 }
                 if !live {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::BOUNCY);
+                        let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::SMOOTH);
                         let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
                         crate::icons::paint_xf(ui.painter(), r, crate::icons::Ic::ChevronDown, AMBER, crate::icons::Xf { rot: turn, sx: 1.0, sy: 1.0 });
                     });
@@ -339,7 +378,7 @@ pub fn activity(ui: &mut Ui, run: &Run) {
             }
             if !live {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::BOUNCY);
+                    let turn = crate::anim::spring(ui.ctx(), id.with("chev"), if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 }, crate::anim::SMOOTH);
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
                     crate::icons::paint_xf(ui.painter(), r, crate::icons::Ic::ChevronDown, TEXT3, crate::icons::Xf { rot: turn, sx: 1.0, sy: 1.0 });
                 });
@@ -465,6 +504,7 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
                     if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
                     let help = if chosen == last.agent.id { "The same agent continues its own session" } else { "A different agent gets this thread's earlier turns as context" };
                     if let Some(a) = views::agent_menu(ui, s, Id::new(("reply-agent", &th.id)), Some(&chosen), "Agent") { s.follow_agent.insert(th.id.clone(), a.id); }
+                    if let Some(a) = views::effort_menu(ui, s, Id::new(("reply-effort", &th.id)), Some(&chosen)) { s.follow_agent.insert(th.id.clone(), a); }
                     let _ = help;
                 });
             });
@@ -482,7 +522,7 @@ fn compact_chip(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
     if !compaction::should_compact_thread(runs.iter().copied(), &agent, true, s.settings.compact_percent) { return; }
     let tokens = bridge::fmt_tokens(compaction::thread_tokens(runs.iter().copied()));
     let keep = s.keep_full.contains(&th.id);
-    let (label, color) = if keep { (format!("Keep full history · {tokens}"), TEXT2) } else { (format!("Compact first · {tokens}"), AMBER) };
+    let (label, color) = if keep { (format!("Keep full history, {tokens}"), TEXT2) } else { (format!("Compact first, {tokens}"), AMBER) };
     let g = w::galley(ui, &label, t::mono_m(9.5), color, 0.0);
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(16.0, 8.0), egui::Sense::click());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
@@ -501,8 +541,7 @@ fn correction_panel(ui: &mut Ui, s: &mut State) {
     };
     let mut send = false;
     let mut cancel = false;
-    egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16)).inner_margin(egui::Margin::same(16))
-        .stroke(egui::Stroke::new(1.0_f32, alpha(AMBER, 0.4))).show(ui, |ui| {
+    egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 10.0;
         ui.horizontal(|ui| {
@@ -515,7 +554,7 @@ fn correction_panel(ui: &mut Ui, s: &mut State) {
             for (label, body) in [("You asked", c.request.clone()), (if c.kind == FollowUpKind::Answer { "It asked" } else { "It said" }, c.question.clone().unwrap_or(c.model_said.clone()))] {
                 ui.allocate_ui_with_layout(vec2(col, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(col);
-                    w::eyebrow(ui, label);
+                    w::label(ui, label);
                     egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                         ui.set_width(col - 20.0);
                         egui::ScrollArea::vertical().id_salt(label).max_height(120.0).show(ui, |ui| { w::selectable(ui, views::cut(&bridge::without_title_line(&body), 6000), t::ui(11.5), TEXT2); });

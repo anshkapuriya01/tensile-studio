@@ -18,10 +18,11 @@ pub struct ToolContext {
     pub env: BTreeMap<String, String>,
     pub recorder: Option<RunRecorder>,
     pub optional_tools: BTreeSet<String>,
+    pub hub: Option<std::sync::Arc<crate::mcp::Hub>>,
 }
 impl ToolContext {
     pub fn new(workspace: PathBuf, permission: PermissionMode) -> Self {
-        ToolContext { workspace, permission, env: BTreeMap::new(), recorder: None, optional_tools: BTreeSet::new() }
+        ToolContext { workspace, permission, env: BTreeMap::new(), recorder: None, optional_tools: BTreeSet::new(), hub: None }
     }
 }
 #[derive(Clone, Debug)]
@@ -111,6 +112,12 @@ pub fn optional_specs() -> Vec<ToolSpec> {
     vec![ToolSpec { name, description, parameters }]
 }
 
+/// Tensile's tools for this run, then the connectors' tools.
+pub fn for_run(req: &super::RunRequest) -> Vec<ToolSpec> {
+    let connectors = req.hub.iter().flat_map(|h| h.specs()).map(|(name, description, parameters)| ToolSpec { name, description, parameters });
+    available(req.permission, &req.optional_tools).into_iter().chain(connectors).collect()
+}
+
 /// Tools left out in Read only mode. browser_exec runs arbitrary Python; skill_manage writes scripts other runs load.
 pub const WRITING: [&str; 8] = ["terminal", "write_file", "patch", "image_generate", "computer_use", "browser_exec", "skill_manage", crate::rust_anything::TOOL_NAME];
 
@@ -129,6 +136,7 @@ pub fn kind_of(name: &str) -> &'static str {
         crate::rust_anything::TOOL_NAME => "command",
         "skills_list" | "skill_view" | "skill_manage" => "skill",
         "memory" => "memory",
+        n if n.contains("__") => "mcp",
         _ => "tool",
     }
 }
@@ -136,6 +144,16 @@ pub fn kind_of(name: &str) -> &'static str {
 // MARK: dispatch
 
 pub async fn run(name: &str, a: &Value, ctx: &ToolContext) -> ToolOutput {
+    if let Some(hub) = ctx.hub.as_ref().filter(|h| h.has(name)) {
+        return match hub.call(name, a.clone()).await {
+            Ok(r) => {
+                let (text, is_error) = crate::mcp::result_text(&r);
+                let image = crate::mcp::result_image(&r).map(|(mime, data)| ImagePart { data, mime, label: name.into() });
+                ToolOutput { text: clip(&text, 50_000), is_error, image }
+            }
+            Err(why) => ToolOutput::fail(why),
+        };
+    }
     if ctx.permission == PermissionMode::ReadOnly && WRITING.contains(&name) {
         return ToolOutput::fail(format!("{name} is not allowed in Read only mode."));
     }
@@ -284,9 +302,10 @@ fn outside_write(name: &str, a: &Value, ctx: &ToolContext) -> Option<String> {
 /// Asks the user for command access through the permission card (blocking wait off the async runtime).
 async fn ask_command_access(what: String, ctx: &ToolContext) -> Result<(), String> {
     let (agent, thread) = (ctx.env.get("TENSILE_AGENT").cloned(), ctx.env.get("TENSILE_THREAD").cloned());
+    let run = ctx.env.get("TENSILE_RUN_ID").cloned();
     let ws = ctx.workspace.to_string_lossy().to_string();
     tokio::task::spawn_blocking(move || crate::permissions::ask(crate::permissions::ControlKind::Command, &what, agent.as_deref(), thread.as_deref(),
-                                                                Some(&ws), crate::exec::cli::CLAUDE_APPROVE_WAIT as f64))
+                                                                Some(&ws), run.as_deref(), crate::exec::cli::CLAUDE_APPROVE_WAIT as f64))
         .await.unwrap_or_else(|_| Err("Tensile couldn't ask the user for permission.".into()))
 }
 

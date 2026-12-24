@@ -17,16 +17,17 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ControlKind { Browser, Computer, Command }
+pub enum ControlKind { Browser, Computer, Command, Connector }
 impl ControlKind {
-    pub const ALL: [ControlKind; 3] = [ControlKind::Browser, ControlKind::Computer, ControlKind::Command];
-    pub fn raw(self) -> &'static str { match self { ControlKind::Browser => "browser", ControlKind::Computer => "computer", ControlKind::Command => "command" } }
-    pub fn title(self) -> &'static str { match self { ControlKind::Browser => "Browser control", ControlKind::Computer => "Computer control", ControlKind::Command => "Command access" } }
+    pub const ALL: [ControlKind; 4] = [ControlKind::Browser, ControlKind::Computer, ControlKind::Command, ControlKind::Connector];
+    pub fn raw(self) -> &'static str { match self { ControlKind::Browser => "browser", ControlKind::Computer => "computer", ControlKind::Command => "command", ControlKind::Connector => "connector" } }
+    pub fn title(self) -> &'static str { match self { ControlKind::Browser => "Browser control", ControlKind::Computer => "Computer control", ControlKind::Command => "Command access", ControlKind::Connector => "Connector access" } }
     pub fn detail(self) -> &'static str {
         match self {
             ControlKind::Browser => "Drive a browser (Obscura, or Chrome when a window is needed): open pages, click, type, read pages and take screenshots. Logins made there are kept.",
             ControlKind::Computer => "Use native Mac apps in the background: take screenshots, click, type and press keys.",
             ControlKind::Command => "Run a command that isn't pre-approved, or work outside the project: other folders, your home folder, global installs and system tools. You see exactly what will run first.",
+            ControlKind::Connector => "Use a connector's tool that can change something in the connected service. Tools a connector marks as read-only never ask.",
         }
     }
     pub fn from_raw(s: &str) -> Option<ControlKind> { ControlKind::ALL.into_iter().find(|k| k.raw() == s) }
@@ -284,8 +285,8 @@ pub fn answer(r: &ControlRequest, d: ControlDecision) {
 
 /// Asks the user from inside Tensile (the built-in tools), the same way tensile_permissions.py does: a standing policy
 /// or a chat grant answers at once, else a request waits up to `timeout_secs` for the app's answer. Err says why not.
-/// Blocking; call it off the UI thread.
-pub fn ask(kind: ControlKind, what: &str, agent: Option<&str>, thread: Option<&str>, workspace: Option<&str>, timeout_secs: f64) -> Result<(), String> {
+/// `run` lets the app drop the card when that run ends. Blocking; call it off the UI thread.
+pub fn ask(kind: ControlKind, what: &str, agent: Option<&str>, thread: Option<&str>, workspace: Option<&str>, run: Option<&str>, timeout_secs: f64) -> Result<(), String> {
     let title = kind.title().to_lowercase();
     match policy(kind) {
         ControlPolicy::Allow => return Ok(()),
@@ -297,7 +298,7 @@ pub fn ask(kind: ControlKind, what: &str, agent: Option<&str>, thread: Option<&s
     if !alive() { return Err(format!("{} needs the user's permission, and Tensile Studio isn't open to ask them.", kind.title())); }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let r = ControlRequest { id: id.clone(), kind, what: what.chars().take(1500).collect(), agent: agent.map(String::from), thread: thread.map(String::from),
-                             workspace: workspace.map(String::from), created: now(), exec: None, token: None, run: None };
+                             workspace: workspace.map(String::from), created: now(), exec: None, token: None, run: run.map(String::from) };
     let req_path = sub("requests").join(format!("{id}.json"));
     let ans_path = sub("answers").join(format!("{id}.json"));
     if let Ok(data) = serde_json::to_vec(&r) { write_atomic(&req_path, &data); }

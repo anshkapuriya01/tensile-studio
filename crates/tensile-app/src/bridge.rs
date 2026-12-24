@@ -125,11 +125,11 @@ pub fn tensile_root() -> PathBuf {
 pub fn app_support() -> PathBuf { or("paths::app_support", tc::paths::app_support, || home().join("Library/Application Support/TensileStudio")) }
 pub fn skills_dir() -> PathBuf { or("paths::skills_dir", tc::paths::skills_dir, || tensile_root().join("skills")) }
 
-/// Run's agent and model label: "Claude Code · claude-opus" (Run.modelLabel).
+/// Run's agent and model label: "Claude Code, claude-opus" (Run.modelLabel).
 pub fn model_label(r: &Run) -> String {
     let reported = r.environment.get("model").filter(|m| !m.is_empty());
     let model = if r.agent.model == "default" { reported.cloned().unwrap_or_else(|| "default model".into()) } else { r.agent.model.clone() };
-    format!("{} · {}", r.agent.family, model)
+    format!("{}, {}", r.agent.family, model)
 }
 
 /// One line naming what a tool step did (ToolCall.summary in AgentLoop.swift).
@@ -142,7 +142,7 @@ pub fn tool_summary(input: &str) -> String {
     if let Some(a) = obj.get("app").and_then(|v| v.as_str()) { parts.push(a.to_string()); }
     if parts.is_empty() { if let Some(c) = obj.get("code").and_then(|v| v.as_str()) { parts.push(c.lines().next().unwrap_or(c).to_string()); } }
     if parts.is_empty() { parts.push(if obj.is_empty() { input.to_string() } else { let mut k: Vec<_> = obj.keys().cloned().collect(); k.sort(); k.truncate(3); k.join(", ") }); }
-    let line = parts.join(" · ").replace('\n', " ");
+    let line = parts.join(", ").replace('\n', " ");
     if line.chars().count() > 140 { format!("{}…", line.chars().take(137).collect::<String>()) } else { line }
 }
 

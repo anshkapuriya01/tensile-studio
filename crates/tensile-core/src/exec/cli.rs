@@ -2,6 +2,7 @@
 //! Gemini CLI, any CLI by command template, and the AirLLM runner. Port of Adapters/CLIAdapters.swift,
 //! the CLI helpers of AdapterCore.swift and AirLLMAdapter (LocalAdapters.swift).
 use super::{dev_tools_allowed, err, j, ExecError, ExecResult, RunRequest};
+use crate::mcp::gateway;
 use crate::model::{FileChangeKind, PermissionMode, TokenUsage};
 use crate::recorder::{RunRecorder, UsagePatch};
 use crate::shell::{self, ProcessResult, RunOptions};
@@ -119,6 +120,7 @@ pub fn claude_args(req: &RunRequest) -> Vec<String> {
     let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"].iter().map(|s| s.to_string()).collect();
     if let Some(sid) = &req.resume_session_id { args.extend(["--resume".into(), sid.clone()]); }
     if let Some(m) = model_opt(req) { args.extend(["--model".into(), m]); }
+    if let Some(e) = &req.effort { args.extend(["--effort".into(), e.clone()]); }
     if let Some(s) = req.system.as_ref().filter(|s| !s.is_empty()) { args.extend(["--append-system-prompt".into(), s.clone()]); }
     match req.permission {
         // Default mode with no approver denies writes and shell; edit tools are removed outright.
@@ -129,6 +131,7 @@ pub fn claude_args(req: &RunRequest) -> Vec<String> {
     for d in &req.extra_read_dirs { args.extend(["--add-dir".into(), d.clone()]); }
     // Headless runs have nobody to approve a command: pre-approve normal development work for "Edit workspace".
     let mut allowed = req.allowed_tools.clone();
+    let mut servers = serde_json::Map::new();
     if req.permission == PermissionMode::WorkspaceWrite {
         let dev = dev_tools_allowed();
         allowed = dev.iter().cloned().chain(allowed.into_iter().filter(|a| !dev.contains(a))).collect();
@@ -136,9 +139,16 @@ pub fn claude_args(req: &RunRequest) -> Vec<String> {
         // Tensile's permission card instead of being denied. (Only once the script is installed: Claude Code refuses
         // to start with a prompt tool it can't reach.)
         if crate::home::script_path(crate::home::APPROVE).is_file() {
-            args.extend(["--mcp-config".into(), claude_approval_config(req).to_string(), "--permission-prompt-tool".into(), CLAUDE_APPROVE_TOOL.into()]);
+            servers.insert("tensile".into(), claude_approval_server(req));
+            args.extend(["--permission-prompt-tool".into(), CLAUDE_APPROVE_TOOL.into()]);
         }
     }
+    // Tensile's gateway asks the user itself, so Claude Code doesn't ask a second time.
+    if let Some(url) = gateway_url(req) {
+        servers.insert(gateway::NAME.into(), json!({"type": "http", "url": url, "headers": {"Authorization": format!("Bearer ${{{}}}", gateway::TOKEN_VAR)}}));
+        allowed.push(format!("mcp__{}", gateway::NAME));
+    }
+    if !servers.is_empty() { args.extend(["--mcp-config".into(), json!({"mcpServers": servers}).to_string()]); }
     if !allowed.is_empty() && req.permission != PermissionMode::FullAuto { args.extend(["--allowedTools".into(), allowed.join(",")]); }
     args
 }
@@ -148,8 +158,11 @@ pub const CLAUDE_APPROVE_TOOL: &str = "mcp__tensile__approve";
 /// How long the approval card waits for the user, in seconds (Claude Code waits for the MCP tool that long).
 pub const CLAUDE_APPROVE_WAIT: u32 = 900;
 
-/// `--mcp-config` for the approval server: Tensile's python and script, with the chat and agent the card names.
-pub fn claude_approval_config(req: &RunRequest) -> Value {
+/// This run's connector gateway, when it has one.
+fn gateway_url(req: &RunRequest) -> Option<&String> { req.extra_env.get(gateway::URL_VAR) }
+
+/// The approval server for `--mcp-config`: Tensile's python and script, with the chat and agent the card names.
+pub fn claude_approval_server(req: &RunRequest) -> Value {
     let mut env = serde_json::Map::new();
     env.insert("TENSILE_HOME".into(), crate::paths::tensile_root().to_string_lossy().to_string().into());
     env.insert("TENSILE_PERMISSION_TIMEOUT".into(), CLAUDE_APPROVE_WAIT.to_string().into());
@@ -157,7 +170,7 @@ pub fn claude_approval_config(req: &RunRequest) -> Value {
         if let Some(v) = req.extra_env.get(k) { env.insert(k.into(), v.clone().into()); }
     }
     let script = crate::home::script_path(crate::home::APPROVE).to_string_lossy().to_string();
-    json!({"mcpServers": {"tensile": {"type": "stdio", "command": crate::home::python(), "args": [script], "env": env}}})
+    json!({"type": "stdio", "command": crate::home::python(), "args": [script], "env": env})
 }
 
 pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
@@ -166,7 +179,7 @@ pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> 
     let st = Arc::new(Mutex::new(ClaudeState { record_quota: true, ..Default::default() }));
     let (s2, r2, ctx) = (st.clone(), rec.clone(), CliCtx::of(req));
     // MCP_TOOL_TIMEOUT (ms): Claude Code waits for the approval tool while the user reads the permission card.
-    let mcp_wait = ((CLAUDE_APPROVE_WAIT + 60) * 1000).to_string();
+    let mcp_wait = (gateway::WAIT * 1000).to_string();
     let result = stream(&bin, &args, req, rec, Some(req.prompt.clone()), &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"), ("MCP_TOOL_TIMEOUT", &mcp_wait)], move |line| {
         if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx); }
     }).await;
@@ -379,7 +392,14 @@ pub fn codex_args(req: &RunRequest) -> (Vec<String>, &'static str) {
         let roots = codex_writable_roots().iter().map(|r| format!("\"{r}\"")).collect::<Vec<_>>().join(", ");
         args.extend(["-c".into(), format!("sandbox_workspace_write.writable_roots=[{roots}]")]);
     }
+    // Codex reads the token from its environment; Tensile's gateway asks the user, so Codex doesn't.
+    if let Some(url) = gateway_url(req) {
+        for (k, v) in [("url", format!("\"{url}\"")), ("bearer_token_env_var", format!("\"{}\"", gateway::TOKEN_VAR)), ("default_tools_approval_mode", "\"approve\"".into()), ("tool_timeout_sec", gateway::WAIT.to_string())] {
+            args.extend(["-c".into(), format!("mcp_servers.{}.{k}={v}", gateway::NAME)]);
+        }
+    }
     if let Some(m) = model_opt(req) { args.extend(["-m".into(), m]); }
+    if let Some(e) = &req.effort { args.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]); }
     for f in &req.image_files { args.extend(["-i".into(), f.clone()]); }
     if let Some(sid) = &req.resume_session_id { args.push(sid.clone()); }
     args.push("-".into());
@@ -627,6 +647,7 @@ impl AgyState {
 pub fn antigravity_args(req: &RunRequest) -> Vec<String> {
     let mut args: Vec<String> = vec!["-p".into(), req.combined_prompt(), "--output-format".into(), "stream-json".into()];
     if let Some(m) = model_opt(req) { args.extend(["--model".into(), m]); }
+    if let Some(e) = &req.effort { args.extend(["--effort".into(), e.clone()]); }
     // Headless agy can't ask for permission, so anything its mode doesn't allow is silently denied and the model
     // stops with an empty reply. "accept-edits" denies every shell command (even `ls`); "auto" lets agy approve
     // routine commands itself, which matches what Tensile's "workspace" level allows other agents.
@@ -737,6 +758,7 @@ pub fn opencode_args(req: &RunRequest) -> Vec<String> {
     let mut args: Vec<String> = vec!["run".into(), "--print-logs".into(), "--log-level".into(), "ERROR".into(), "--format".into(), "json".into(),
                                      "--dir".into(), req.ws()];
     if let Some(m) = model_opt(req) { args.extend(["-m".into(), m]); }
+    if let Some(e) = &req.effort { args.extend(["--variant".into(), e.clone()]); }
     // Headless `opencode run` rejects anything that would ask. Read only uses its plan agent (no edits); full auto
     // approves everything not explicitly denied.
     match req.permission {
@@ -753,6 +775,13 @@ pub fn opencode_args(req: &RunRequest) -> Vec<String> {
 /// project instructions (AGENTS.md, CLAUDE.md) still load.
 pub const OPENCODE_ENV: [(&str, &str); 2] = [("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", "1"), ("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1")];
 
+/// OpenCode's config for this run: the connector gateway, on top of the user's own config files.
+pub fn opencode_config(req: &RunRequest) -> Option<String> {
+    let url = gateway_url(req)?;
+    Some(json!({"mcp": {gateway::NAME: {"type": "remote", "url": url, "enabled": true, "oauth": false, "timeout": gateway::WAIT * 1000,
+        "headers": {"Authorization": format!("Bearer {{env:{}}}", gateway::TOKEN_VAR)}}}}).to_string())
+}
+
 pub async fn opencode(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     let bin = binary(req, "opencode")?;
     // --print-logs puts OpenCode's own errors on stderr. Without it a failing model (a used-up free tier, a bad key)
@@ -767,7 +796,10 @@ pub async fn opencode(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     let started = std::time::Instant::now();
     let (s2, r2, ctx, model, p2) = (st.clone(), rec.clone(), CliCtx::of(req), req.agent.model.clone(), progress.clone());
     let (s3, r3, t3, p3) = (st.clone(), rec.clone(), stop_tx.clone(), progress.clone());
-    let result = stream_ex(&bin, &args, req, rec, None, &OPENCODE_ENV, move |line| {
+    let config = opencode_config(req);
+    let mut env = OPENCODE_ENV.to_vec();
+    if let Some(c) = &config { env.push(("OPENCODE_CONFIG_CONTENT", c)); }
+    let result = stream_ex(&bin, &args, req, rec, None, &env, move |line| {
         p2.store(started.elapsed().as_secs().max(1), std::sync::atomic::Ordering::Relaxed);
         if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx, &model); }
     }, move |line| {
@@ -814,6 +846,21 @@ pub async fn opencode(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
 #[derive(Default)]
 struct GeminiState { call: Option<i64>, final_text: String, error: Option<String> }
 
+/// Gemini CLI takes MCP servers from settings files only. Its "system defaults" file is the lowest layer, so one written
+/// for this run adds the connector gateway and overrides nothing the user set. Deleted when the run ends.
+struct GeminiDefaults(std::path::PathBuf);
+impl Drop for GeminiDefaults { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+fn gemini_defaults(req: &RunRequest) -> Option<GeminiDefaults> {
+    let url = gateway_url(req)?;
+    // An administrator's defaults file stays in charge.
+    if std::path::Path::new("/Library/Application Support/GeminiCli/system-defaults.json").exists() { return None; }
+    let _ = std::fs::create_dir_all(crate::paths::cache_dir());
+    let f = GeminiDefaults(crate::paths::cache_dir().join(format!("gemini-{}.json", uuid::Uuid::new_v4().simple())));
+    let config = json!({"mcpServers": {gateway::NAME: {"httpUrl": url, "headers": {"Authorization": format!("Bearer ${}", gateway::TOKEN_VAR)}, "trust": true, "timeout": gateway::WAIT * 1000}}});
+    std::fs::write(&f.0, config.to_string()).ok()?;
+    Some(f)
+}
+
 pub async fn gemini_cli(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     let bin = binary(req, "gemini")?;
     let mut args: Vec<String> = vec!["-p".into(), req.combined_prompt(), "--output-format".into(), "stream-json".into()];
@@ -825,7 +872,10 @@ pub async fn gemini_cli(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     }
     let st = Arc::new(Mutex::new(GeminiState { call: Some(rec.api_start("Gemini CLI run", "POST", "gemini → API", Some(&req.agent.model))), ..Default::default() }));
     let (s2, r2) = (st.clone(), rec.clone());
-    let result = stream(&bin, &args, req, rec, None, &[], move |line| {
+    let defaults = gemini_defaults(req);
+    let path = defaults.as_ref().map(|d| d.0.to_string_lossy().to_string());
+    let env: Vec<(&str, &str)> = path.iter().map(|p| ("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", p.as_str())).collect();
+    let result = stream(&bin, &args, req, rec, None, &env, move |line| {
         let mut st = s2.lock();
         let rec = &r2;
         let Some(ev) = parse(line) else {
@@ -1060,12 +1110,38 @@ mod tests {
     fn antigravity_workspace_level_can_run_commands() {
         let tail = |p| { let mut r = req(p); r.agent.model = "default".into(); let a = antigravity_args(&r); a[a.iter().position(|x| x == "stream-json").unwrap() + 1..].to_vec() };
         assert_eq!(tail(PermissionMode::ReadOnly), ["--mode", "plan"]);
+        let mut r = req(PermissionMode::ReadOnly); r.effort = Some("low".into());
+        assert!(antigravity_args(&r).windows(2).any(|w| w == ["--effort", "low"]));
         assert_eq!(tail(PermissionMode::WorkspaceWrite), ["--mode", "auto"], "accept-edits denies every shell command headlessly");
         assert_eq!(tail(PermissionMode::FullAuto), ["--dangerously-skip-permissions"]);
     }
 
     fn req(permission: PermissionMode) -> RunRequest {
         RunRequest::new(claude_agent(), "hi".into(), Some("sys".into()), PathBuf::from("/tmp/ws"), permission)
+    }
+
+    /// Every CLI gets the gateway's address and the name of the token's variable, never the token.
+    #[test]
+    fn connector_gateway_reaches_each_cli_without_its_token() {
+        for mode in [PermissionMode::ReadOnly, PermissionMode::WorkspaceWrite, PermissionMode::FullAuto] {
+            let mut r = req(mode);
+            assert!(!claude_args(&r).join(" ").contains("mcp__connectors") && !codex_args(&r).0.join(" ").contains("mcp_servers") && opencode_config(&r).is_none());
+            r.extra_env = [(gateway::URL_VAR.to_string(), "http://127.0.0.1:5/mcp".to_string()), (gateway::TOKEN_VAR.to_string(), "the-token".to_string())].into();
+            let claude = claude_args(&r);
+            let cfg: Value = serde_json::from_str(&claude[claude.iter().position(|a| a == "--mcp-config").unwrap() + 1]).unwrap();
+            assert_eq!(cfg["mcpServers"]["connectors"]["headers"]["Authorization"], "Bearer ${TENSILE_MCP_TOKEN}");
+            assert_eq!(claude.iter().filter(|a| *a == "--mcp-config").count(), 1);
+            assert_eq!(claude.iter().any(|a| a.contains("mcp__connectors")), mode != PermissionMode::FullAuto);
+            let codex = codex_args(&r).0;
+            assert!(codex.contains(&"mcp_servers.connectors.bearer_token_env_var=\"TENSILE_MCP_TOKEN\"".to_string()));
+            let oc = opencode_config(&r).unwrap();
+            let g = gemini_defaults(&r).unwrap();
+            let gem = std::fs::read_to_string(&g.0).unwrap();
+            for all in [claude.join(" "), codex.join(" "), oc, gem] { assert!(all.contains("http://127.0.0.1:5/mcp") && !all.contains("the-token"), "{all}"); }
+            let file = g.0.clone();
+            drop(g);
+            assert!(!file.exists());
+        }
     }
 
     #[test]
@@ -1106,6 +1182,19 @@ mod tests {
         assert!(!wa.join(" ").contains("never-in-args"), "the run token never goes on the command line");
         assert!(at("--allowedTools").contains(",Skill,"));
         for other in [&ro, &fa] { assert!(!other.contains(&"--permission-prompt-tool".to_string())); }
+    }
+
+    #[test]
+    fn effort_reaches_each_cli() {
+        let mut r = req(PermissionMode::ReadOnly);
+        let all = |r: &RunRequest| [claude_args(r), codex_args(r).0, opencode_args(r), super::super::grok::grok_args(r)];
+        for a in all(&r) { assert!(!a.join(" ").contains("effort") && !a.contains(&"--variant".to_string())); }
+        r.effort = Some("high".into());
+        let [claude, codex, opencode, grok] = all(&r);
+        let has = |a: &[String], k: &str, v: &str| a.windows(2).any(|w| w == [k, v]);
+        assert!(has(&claude, "--effort", "high") && has(&codex, "-c", "model_reasoning_effort=\"high\"") && has(&opencode, "--variant", "high") && has(&grok, "--reasoning-effort", "high"));
+        assert_eq!(codex.last().unwrap(), "-");
+        assert!(opencode.last().unwrap().contains("hi"), "the prompt stays last");
     }
 
     #[test]

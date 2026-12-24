@@ -24,6 +24,7 @@ pub fn grok_args(req: &RunRequest) -> Vec<String> {
     args.push(req.ws());
     if let Some(sid) = &req.resume_session_id { args.extend(["--resume".into(), sid.clone()]); }
     if req.agent.model != "default" { args.extend(["--model".into(), req.agent.model.clone()]); }
+    if let Some(e) = &req.effort { args.extend(["--reasoning-effort".into(), e.clone()]); }
     if let Some(sys) = req.system.as_ref().filter(|x| !x.is_empty()) { args.extend(["--rules".into(), sys.clone()]); }
     match req.permission {
         // Permission modes alone don't stop a headless shell from writing (a signed-in account can carry its own

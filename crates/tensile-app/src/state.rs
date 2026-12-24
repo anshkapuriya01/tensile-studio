@@ -15,17 +15,17 @@ use tc::skills::SkillCategory;
 use tc::{AgentDescriptor, AgentKind, Attachment, AttachmentKind, Backend, ChatTurn, FileChangeKind, FollowUpKind, PermissionMode, PromptMode, Run, RunKind, RunStatus, Skill};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Section { Home, Changes, Pulls, Runs, Library, Cloud, Settings }
+pub enum Section { Home, Changes, Pulls, Runs, Library, Connectors, Cloud, Settings }
 impl Section {
-    pub const NAV: [Section; 6] = [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Cloud];
+    pub const NAV: [Section; 7] = [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud];
     pub fn title(self) -> &'static str {
-        match self { Section::Home => "Home", Section::Changes => "Changes", Section::Pulls => "Pull requests", Section::Runs => "Runs", Section::Library => "Library", Section::Cloud => "Cloud connect", Section::Settings => "Settings" }
+        match self { Section::Home => "Home", Section::Changes => "Changes", Section::Pulls => "Pull requests", Section::Runs => "Runs", Section::Library => "Library", Section::Connectors => "Connectors", Section::Cloud => "Cloud connect", Section::Settings => "Settings" }
     }
     pub fn glyph(self) -> &'static str {
-        match self { Section::Home => "⌂", Section::Changes => "±", Section::Pulls => "⇄", Section::Runs => "≋", Section::Library => "▤", Section::Cloud => "◎", Section::Settings => "⚙" }
+        match self { Section::Home => "⌂", Section::Changes => "±", Section::Pulls => "⇄", Section::Runs => "≋", Section::Library => "▤", Section::Connectors => "⧉", Section::Cloud => "◎", Section::Settings => "⚙" }
     }
     pub fn shortcut(self) -> &'static str {
-        match self { Section::Home => "⌘1", Section::Changes => "⌘2", Section::Pulls => "⌘3", Section::Runs => "⌘4", Section::Library => "⌘5", Section::Cloud => "⌘6", Section::Settings => "⌘," }
+        match self { Section::Home => "⌘1", Section::Changes => "⌘2", Section::Pulls => "⌘3", Section::Runs => "⌘4", Section::Library => "⌘5", Section::Connectors => "⌘6", Section::Cloud => "⌘7", Section::Settings => "⌘," }
     }
     pub fn needs_project(self) -> bool { matches!(self, Section::Changes | Section::Pulls | Section::Runs) }
 }
@@ -85,7 +85,7 @@ impl Cost {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source { Open(&'static str), Closed }
 impl Source {
-    pub fn label(self) -> String { match self { Source::Open(l) => format!("Open source · {l}"), Source::Closed => "Closed source".into() } }
+    pub fn label(self) -> String { match self { Source::Open(l) => format!("Open source, {l}"), Source::Closed => "Closed source".into() } }
 }
 
 pub struct ToolInfo {
@@ -272,6 +272,8 @@ pub struct State {
     pub keep_full: HashSet<String>,
     pub upd: crate::updater::UpdateState,
     pub cloud: crate::cloud::CloudState,
+    /// The Connectors screen.
+    pub mcp: crate::views::connectors::Model,
     /// When a clipboard paste was last turned into attachments (so the key release doesn't attach it twice).
     pub paste_handled: Option<Instant>,
     /// The terminal drawer under the open screen (⌘J), and whether it should take keyboard focus this frame.
@@ -317,7 +319,7 @@ impl State {
             run_tab: RunTab::Overview, runs_filter: 0, raw_filter: 0, fonts_loaded: 0, settings_loaded_for_view: false,
             ov: Default::default(), pr: Default::default(), sug: Default::default(), quotas: vec![], quotas_loading: false, preview_meta: None,
             assessments: None, assessing: false,
-            rename: None, pending_after_compact: HashMap::new(), keep_full: HashSet::new(), upd: Default::default(), cloud: Default::default(), paste_handled: None,
+            rename: None, pending_after_compact: HashMap::new(), keep_full: HashSet::new(), upd: Default::default(), cloud: Default::default(), mcp: Default::default(), paste_handled: None,
             terminal: crate::terminal::TerminalPanel::new(), show_terminal: false, terminal_focus: false,
             away: HashMap::new(), viewer: None, quotas_live_at: None,
             usage_range: tc::usage::Granularity::Days, usage_entries: None, settings_page: 0, was_focused: true,
@@ -378,6 +380,7 @@ impl State {
     pub fn shutdown(&mut self) {
         self.install_update_on_quit();
         self.terminal.shutdown();
+        tc::mcp::shutdown();
         for (_, c) in self.cancels.drain() { let _ = c.send(()); }
         for d in self.dev.values_mut() { if let Some(s) = d.stop.take() { let _ = s.send(()); } }
         let _ = g("permissions::app_stopped", tc::permissions::app_stopped);
@@ -690,7 +693,7 @@ impl State {
     }
 
     /// The picked agent if it is available, else the one suggested for `goal`, else the default.
-    fn agent_for(&self, picked: Option<String>, goal: &str) -> Option<AgentDescriptor> {
+    pub(crate) fn agent_for(&self, picked: Option<String>, goal: &str) -> Option<AgentDescriptor> {
         self.agent(picked.as_deref()).filter(|a| a.available).cloned()
             .or_else(|| self.suggested_for(goal).and_then(|sg| self.agent(Some(&sg.agent_id)).cloned()))
             .or_else(|| self.actor().cloned())
@@ -920,6 +923,10 @@ impl State {
         req.api_key = g("service_keys::api_key", || tc::service_keys::api_key(&agent.provider_id)).flatten();
         req.max_tokens = if agent.kind == AgentKind::CliAgent { None } else { Some(16_000) };
         req.extra_read_dirs = l.extra_read_dirs.clone();
+        // Probes and compactions don't need more thinking than the model's own default.
+        if l.kind == RunKind::Task && l.compaction.is_none() { req.effort = self.settings.effort_for(&agent); }
+        // The limit covers thinking too, so high effort needs more room for the answer.
+        if matches!(req.effort.as_deref(), Some("high" | "xhigh" | "max")) { req.max_tokens = req.max_tokens.map(|_| 32_000); }
         if agent.edits_files_natively() { req.allowed_tools = g("attachments::agent_tools", || tc::attachments::agent_tools(&l.attachments)).unwrap_or_default(); }
         if l.optional_tools.contains(tc::rust_anything::TOOL_NAME) {
             req.allowed_tools.push("Bash(rust-anything:*)".into());
@@ -941,6 +948,7 @@ impl State {
         req.extra_env = env;
         req.history = l.history.clone();
         req.use_tools = l.use_tools;
+        req.connectors = self.settings.connectors.clone();
         req.optional_tools = l.optional_tools.clone();
         if let Some(sid) = &l.resume { let _ = g("recorder::event", || rec.event("note", "Continuing the agent's session", Some(sid))); }
 
@@ -983,8 +991,9 @@ impl State {
             if apply && !agent.edits_files_natively() {
                 if let Some(snap) = g("recorder::snapshot", || rec.snapshot()) {
                     let plain = agent.prompt_mode() == PromptMode::Plain || snap.environment.get("tools").is_some_and(|t| t == "off");
-                    if snap.status == RunStatus::Succeeded && plain {
-                        let blocks = g("file_blocks::parse", || tc::file_blocks::parse(&snap.text)).unwrap_or_default();
+                    let blocks = if plain { g("file_blocks::parse", || tc::file_blocks::parse(&snap.text)).unwrap_or_default() } else { vec![] };
+                    // Much of what Grok Bot does isn't about files, so an answer without any is a normal one.
+                    if snap.status == RunStatus::Succeeded && plain && !(blocks.is_empty() && agent.backend == Backend::GrokBot) {
                         if let Some(out) = g("file_blocks::apply", || tc::file_blocks::apply(&blocks, &ws, permission)) {
                             let n = out.changes.len();
                             let list = out.changes.iter().map(|c| format!("{:?} {}", c.kind, c.path).to_lowercase()).collect::<Vec<_>>().join("\n");
@@ -1586,12 +1595,13 @@ impl State {
     }
 }
 
-pub fn ctl_title(k: ControlKind) -> String { g("permissions::ControlKind::title", || k.title().to_string()).unwrap_or_else(|| match k { ControlKind::Browser => "Browser".into(), ControlKind::Computer => "Computer use".into(), ControlKind::Command => "Command access".into() }) }
+pub fn ctl_title(k: ControlKind) -> String { g("permissions::ControlKind::title", || k.title().to_string()).unwrap_or_else(|| match k { ControlKind::Browser => "Browser".into(), ControlKind::Computer => "Computer use".into(), ControlKind::Command => "Command access".into(), ControlKind::Connector => "Connector access".into() }) }
 pub fn ctl_detail(k: ControlKind) -> String {
     g("permissions::ControlKind::detail", || k.detail().to_string()).unwrap_or_else(|| match k {
         ControlKind::Browser => "It wants to open and control a real Chrome window: visit pages, click, type and read what is on screen.".into(),
         ControlKind::Computer => "It wants to control your Mac: see the screen, move the mouse, click and type in other apps.".into(),
         ControlKind::Command => "It wants to run a command that isn't pre-approved, or work outside the project.".into(),
+        ControlKind::Connector => "It wants to use one of your connectors for something that may change data there.".into(),
     })
 }
 pub fn policy_title(p: ControlPolicy) -> String { g("permissions::ControlPolicy::title", || p.title().to_string()).unwrap_or_else(|| match p { ControlPolicy::Ask => "Ask me".into(), ControlPolicy::Allow => "Always allow".into(), ControlPolicy::Deny => "Never".into() }) }

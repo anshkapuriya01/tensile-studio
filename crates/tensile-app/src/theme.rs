@@ -1,6 +1,5 @@
-//! The Tensile "mono" theme, taken darker after T3 Code: a near-black #050505 ground, panels at #0b0b0b, surfaces the
-//! ink mixed in at 3–12 %, #f2f2f2 ink, labels in electric blue #4c8dff, colour only for status. Fonts: JetBrains
-//! Mono for the interface and headings, IBM Plex Mono for code.
+//! The Tensile theme: one graphite desk (#0e0f11) under everything, solid slabs and keys in four cooler steps up to
+//! #31353b, #f2f2f2 ink, electric blue #4c8dff where something is active. Fonts: JetBrains Mono for the interface and headings, IBM Plex Mono for code.
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,24 +15,22 @@ const fn hexa(h: u32, a: f32) -> Color32 {
 }
 
 pub const INK0: Color32 = hex(0xEAEAEA);
-pub const CANVAS: Color32 = hex(0x050505);
-pub const SHELL: Color32 = hex(0x0B0B0B);
-pub const BASE: Color32 = hex(0x0E0E0E);
-pub const RAISED: Color32 = hex(0x131313);
-pub const RAISED2: Color32 = hex(0x1A1A1A);
-pub const LIFT: Color32 = hex(0x222222);
+pub const CANVAS: Color32 = hex(0x0E0F11);
+pub const SHELL: Color32 = hex(0x0E0F11);
+pub const BASE: Color32 = hex(0x15171A);
+pub const RAISED: Color32 = hex(0x1B1D21);
+pub const RAISED2: Color32 = hex(0x24272C);
+pub const LIFT: Color32 = hex(0x31353B);
 pub const HAIRLINE: Color32 = hexa(0xFFFFFF, 0.08);
 pub const HAIRLINE_STRONG: Color32 = hexa(0xFFFFFF, 0.18);
 
 pub const TEXT: Color32 = hex(0xF2F2F2);
 pub const TEXT2: Color32 = hexa(0xF2F2F2, 0.78);
-pub const TEXT3: Color32 = hexa(0xF2F2F2, 0.64);
-pub const TEXT4: Color32 = hexa(0xF2F2F2, 0.48);
-pub const LABEL: Color32 = hexa(0x4C8DFF, 0.85);
+pub const TEXT3: Color32 = hexa(0xF2F2F2, 0.68);
+pub const TEXT4: Color32 = hexa(0xF2F2F2, 0.56);
 
 pub const ACCENT: Color32 = hex(0xEAEAEA);
-pub const ACCENT_DEEP: Color32 = hex(0xBDBDBD);
-pub const INK: Color32 = hex(0x050505);
+pub const INK: Color32 = hex(0x0E0F11);
 pub const AMBER: Color32 = hex(0xFFBD38);
 pub const EMBER: Color32 = hex(0xFB2C36);
 pub const MINT: Color32 = hex(0x4ADE80);

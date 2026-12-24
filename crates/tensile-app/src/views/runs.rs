@@ -15,7 +15,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let total = s.runs.len();
     let tokens: i64 = s.runs.iter().map(|r| r.usage.total()).sum();
     let cost: f64 = s.runs.iter().filter_map(|r| r.cost_usd).sum();
-    views::page_header(ui, "Observability", "Runs", Some(&format!("{total} run{} · {} tokens · {}", if total == 1 { "" } else { "s" }, bridge::fmt_tokens(tokens), bridge::fmt_cost(Some(cost)))), |ui| {
+    views::page_header(ui, "Runs", Some(&format!("{total} run{}, {} tokens, {}", if total == 1 { "" } else { "s" }, bridge::fmt_tokens(tokens), bridge::fmt_cost(Some(cost)))), |ui| {
         let badges: Vec<Option<String>> = vec![Some(total.to_string()), Some(s.live_runs().to_string()), Some(s.runs.iter().filter(|r| r.status == RunStatus::Failed).count().to_string()), None];
         w::segment(ui, &FILTERS.iter().map(|x| x.to_string()).collect::<Vec<_>>(), &mut s.runs_filter, &badges);
     });
@@ -29,7 +29,6 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let list_rect = egui::Rect::from_min_size(avail.min, vec2(list_w, avail.height()));
     let detail_rect = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(list_rect.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
-    ui.painter().rect_filled(egui::Rect::from_min_size(avail.min, vec2(avail.width(), 1.0)), 0.0, HAIRLINE);
 
     let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect.shrink2(vec2(0.0, 1.0))));
     egui::ScrollArea::vertical().id_salt("runs-list").auto_shrink([false, false]).show(&mut list_ui, |ui| {
@@ -67,7 +66,7 @@ fn run_row(ui: &mut Ui, r: &Run, sel: bool) -> egui::Response {
     let p = ui.painter();
     p.galley(pos2(x, rect.top() + 8.0), g, TEXT);
     p.text(pos2(x, rect.top() + 26.0), Align2::LEFT_TOP, bridge::model_label(r), t::mono(8.5), agent_color(&r.agent.family));
-    let meta = format!("{} · {} · {}", r.status.title(), bridge::fmt_ms(if r.status.is_active() { Some(bridge::elapsed_ms(r.started_at)) } else { r.duration_ms }), bridge::fmt_relative(r.started_at));
+    let meta = format!("{}, {}, {}", r.status.title(), bridge::fmt_ms(if r.status.is_active() { Some(bridge::elapsed_ms(r.started_at)) } else { r.duration_ms }), bridge::fmt_relative(r.started_at));
     p.text(pos2(x, rect.top() + 38.0), Align2::LEFT_TOP, meta, t::mono(8.5), TEXT4);
     if r.kind == RunKind::Probe { p.text(pos2(rect.right() - 8.0, rect.top() + 9.0), Align2::RIGHT_TOP, "PROBE", t::ui(8.5), TEXT3); }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -112,9 +111,9 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for (i, tab) in RunTab::ALL.iter().enumerate() {
                 let active = *tab == s.run_tab;
-                let label = match &badges[i] { Some(b) => format!("{}  {b}", names[i].to_uppercase()), None => names[i].to_uppercase() };
+                let label = match &badges[i] { Some(b) => format!("{}  {b}", names[i]), None => names[i].clone() };
                 let fg = if active { INK } else { TEXT3 };
-                let g = w::galley(ui, &label, if active { t::ui_b(11.0) } else { t::ui_m(11.0) }, fg, 0.6);
+                let g = w::galley(ui, &label, if active { t::ui_b(11.0) } else { t::ui_m(11.0) }, fg, 0.0);
                 let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(18.0, 10.0), Sense::click());
                 ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if active { ACCENT } else if resp.hovered() { RAISED2 } else { BASE });
                 ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
@@ -133,7 +132,7 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                 RunTab::Output => {
                     let body = r.answer();
                     if body.trim().is_empty() { w::text(ui, "No output yet.", t::ui(12.0), TEXT3); } else { views::markdown(ui, id.with("out"), body); }
-                    if let Some(e) = &r.error { w::eyebrow_c(ui, "Error", EMBER); w::selectable(ui, e, t::mono(10.5), EMBER); }
+                    if let Some(e) = &r.error { w::text(ui, "Error", t::ui_m(11.5), EMBER); w::selectable(ui, e, t::mono(10.5), EMBER); }
                 }
                 RunTab::Thinking => { if r.thinking.trim().is_empty() { w::text(ui, "This run reported no thinking.", t::ui(12.0), TEXT3); } else { views::mono_block(ui, id.with("th"), &r.thinking, 2000.0); } }
                 RunTab::Timeline => {
@@ -144,7 +143,7 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                             let (rr, _) = ui.allocate_exact_size(vec2(60.0, 16.0), Sense::hover());
                             ui.painter().text(rr.left_center(), Align2::LEFT_CENTER, format!("{:>7.2}s", e.t), t::mono(9.5), TEXT4);
                             let (rr, _) = ui.allocate_exact_size(vec2(56.0, 16.0), Sense::hover());
-                            ui.painter().text(rr.left_center(), Align2::LEFT_CENTER, e.kind.to_uppercase(), t::ui(8.5), c);
+                            ui.painter().text(rr.left_center(), Align2::LEFT_CENTER, &e.kind, t::ui(10.0), c);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 w::selectable(ui, &e.title, t::ui_m(11.5), TEXT);
@@ -167,7 +166,7 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                             views::kv(ui, "First byte", &bridge::fmt_ms(c.t_first_byte.map(|x| (x - c.t_start) * 1000.0)));
                             views::kv(ui, "First token", &bridge::fmt_ms(c.t_first_token.map(|x| (x - c.t_start) * 1000.0)));
                             views::kv(ui, "Duration", &bridge::fmt_ms(c.t_end.map(|x| (x - c.t_start) * 1000.0)));
-                            if let Some(u) = &c.usage { views::kv(ui, "Tokens", &format!("in {} · out {} · cache {}", bridge::fmt_tokens(u.input), bridge::fmt_tokens(u.output), bridge::fmt_tokens(u.cache_read))); }
+                            if let Some(u) = &c.usage { views::kv(ui, "Tokens", &format!("in {}, out {}, cache {}", bridge::fmt_tokens(u.input), bridge::fmt_tokens(u.output), bridge::fmt_tokens(u.cache_read))); }
                             if let Some(sr) = &c.stop_reason { views::kv(ui, "Stop reason", sr); }
                             if let Some(e) = &c.error { views::kv(ui, "Error", e); }
                         });
@@ -182,7 +181,7 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                                 w::text(ui, &c.name, t::mono_m(11.0), TEXT);
                                 w::chip(ui, &c.kind, TEXT3, false);
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    w::text(ui, format!("at {:.1}s · {}", c.t_start, bridge::fmt_ms(c.t_end.map(|e| (e - c.t_start) * 1000.0))), t::mono(9.0), TEXT4);
+                                    w::text(ui, format!("at {:.1}s, {}", c.t_start, bridge::fmt_ms(c.t_end.map(|e| (e - c.t_start) * 1000.0))), t::mono(9.0), TEXT4);
                                 });
                             });
                             w::wrap(ui, bridge::tool_summary(&c.input), t::mono(10.0), TEXT2);
@@ -214,12 +213,12 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                     }
                 }
                 RunTab::Prompt => {
-                    w::eyebrow(ui, "Your message");
+                    w::label(ui, "Your message");
                     views::mono_block(ui, id.with("p"), &r.prompt, 200.0);
-                    if let Some(sys) = &r.system_prompt { w::eyebrow(ui, &format!("System prompt · {} chars", sys.len())); views::mono_block(ui, id.with("sys"), sys, 420.0); }
-                    w::eyebrow(ui, &format!("Full prompt sent · {} chars", r.full_prompt.len()));
+                    if let Some(sys) = &r.system_prompt { w::label(ui, &format!("System prompt, {} chars", sys.len())); views::mono_block(ui, id.with("sys"), sys, 420.0); }
+                    w::label(ui, &format!("Full prompt sent, {} chars", r.full_prompt.len()));
                     views::mono_block(ui, id.with("full"), &r.full_prompt, 520.0);
-                    if !r.skills_used.is_empty() { w::eyebrow(ui, "Skills used"); ui.horizontal_wrapped(|ui| { for k in &r.skills_used { w::chip(ui, k, TEXT2, false); } }); }
+                    if !r.skills_used.is_empty() { w::label(ui, "Skills used"); ui.horizontal_wrapped(|ui| { for k in &r.skills_used { w::chip(ui, k, TEXT2, false); } }); }
                 }
                 RunTab::Environment => {
                     views::kv(ui, "Agent id", &r.agent.id);
@@ -276,7 +275,7 @@ fn overview(ui: &mut Ui, r: &Run) {
         if let Some(src) = &r.cost_source { views::kv(ui, "Cost source", src); }
         if let Some(e) = &r.error { views::kv(ui, "Error", e); }
     });
-    w::eyebrow(ui, "Prompt");
+    w::label(ui, "Prompt");
     w::selectable(ui, views::cut(&r.prompt, 3000), t::ui(12.5), TEXT2);
 }
 

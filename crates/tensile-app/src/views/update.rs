@@ -1,7 +1,6 @@
-//! The update UI: a sidebar card, the update sheet and the install animation. The motif is the app's own mark, a
-//! tensile test specimen: while the update downloads the specimen is pulled (strain = progress), while it is
-//! verified it necks, when it is ready it springs back with green gauge marks, and on "Restart and update" it is
-//! pulled until it fractures and the halves part while the version number rolls over to the new one.
+//! The update UI: a sidebar card, the update sheet and the install screen. Tensile's own mark shows the progress: it
+//! fills from the bottom while the update downloads, turns green when it is ready, and on "Restart and update" stands
+//! over the version number as it rolls to the new one.
 use crate::state::State;
 use crate::theme::{self as t, *};
 use crate::updater::Phase;
@@ -11,72 +10,15 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Painter,
 
 fn ease_out_cubic(x: f32) -> f32 { let x = x.clamp(0.0, 1.0); 1.0 - (1.0 - x).powi(3) }
 fn ease_in_out(x: f32) -> f32 { let x = x.clamp(0.0, 1.0); if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 } }
-/// Damped spring from 1 to 0 (with one small overshoot), for the specimen relaxing.
-fn spring_back(x: f32) -> f32 { let x = x.max(0.0); (-6.0 * x).exp() * (9.0 * x).cos() }
 
-/// Half-width profile of the specimen at height `u` (0 top .. 1 bottom of its own length).
-struct Profile { grip: f32, shoulder: f32, grip_w: f32, neck_w: f32, necking: f32 }
-impl Profile {
-    fn half(&self, u: f32) -> f32 {
-        let s = |a: f32, b: f32, x: f32| { let k = ((x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
-        let d = u.min(1.0 - u); // distance from the nearer end
-        let base = if d <= self.grip { self.grip_w } else {
-            let k = s(self.grip, self.grip + self.shoulder, d);
-            self.grip_w + (self.neck_w - self.grip_w) * k
-        };
-        // Necking: a local waist at the middle just before fracture.
-        let mid = (u - 0.5) / 0.09;
-        base * (1.0 - 0.42 * self.necking * (-mid * mid).exp())
-    }
-}
-
-/// Paints the specimen centred in `rect`. `strain` 0..1 stretches and thins it, `necking` 0..1 waists the middle,
-/// `fracture` 0..1 splits it at the middle and moves the halves apart.
-pub fn specimen(p: &Painter, rect: Rect, strain: f32, necking: f32, fracture: f32, body: Color32, mark: Color32) {
-    let (wd, ht) = (rect.width(), rect.height());
-    let rest = ht * 0.66;
-    let len = rest * (1.0 + 0.42 * strain.clamp(0.0, 1.2));
-    let grip_frac = (rest * 0.21) / len;
-    let prof = Profile { grip: grip_frac, shoulder: (rest * 0.08) / len, grip_w: wd * 0.29, neck_w: wd * 0.11 * (1.0 - 0.28 * strain.clamp(0.0, 1.0)), necking: necking.clamp(0.0, 1.0) };
-    let cx = rect.center().x;
-    let top = rect.center().y - len / 2.0;
-    let gap = ease_out_cubic(fracture) * ht * 0.16;
-    let n = 72;
-    let mut mesh = egui::Mesh::default();
-    // Two halves; the break is slanted (the left edge tears a little higher than the right).
-    for half in 0..2 {
-        let (u0, u1, dy) = if half == 0 { (0.0, 0.5, -gap) } else { (0.5, 1.0, gap) };
-        let base = mesh.vertices.len() as u32;
-        for i in 0..=n {
-            let u = u0 + (u1 - u0) * i as f32 / n as f32;
-            let hw = prof.half(u);
-            let y = top + u * len + dy;
-            let tilt = if fracture > 0.0 && ((half == 0 && i == n) || (half == 1 && i == 0)) { len * 0.018 } else { 0.0 };
-            mesh.colored_vertex(pos2(cx - hw, y - tilt), body);
-            mesh.colored_vertex(pos2(cx + hw, y + tilt), body);
-        }
-        for i in 0..n as u32 {
-            let a = base + i * 2;
-            mesh.add_triangle(a, a + 1, a + 3);
-            mesh.add_triangle(a, a + 3, a + 2);
-        }
-    }
-    p.add(egui::Shape::mesh(mesh));
-    // Grip serrations.
-    let serr = mix(body, CANVAS, 0.55);
-    for (k, sign) in [(0.0f32, -1.0f32), (1.0, 1.0)] {
-        let gy0 = top + k * len - k * (rest * 0.21) + sign * gap;
-        for j in 1..=3 {
-            let y = gy0 + rest * 0.21 * j as f32 / 4.0;
-            p.line_segment([pos2(cx - prof.grip_w * 0.72, y), pos2(cx + prof.grip_w * 0.72, y)], egui::Stroke::new(1.0_f32, serr));
-        }
-    }
-    // Gauge marks, a quarter of the length either side of the middle (they spread as it stretches).
-    for (u, dy) in [(0.5 - 0.17, -gap), (0.5 + 0.17, gap)] {
-        let hw = prof.half(u) + wd * 0.05;
-        let y = top + u * len + dy;
-        p.line_segment([pos2(cx - hw, y), pos2(cx + hw, y)], egui::Stroke::new((wd * 0.022).max(1.5), mark));
-    }
+/// Tensile's mark in `r`, filled from the bottom up to `share` (0..1) in `color`.
+fn mark(p: &Painter, r: Rect, share: f32, color: Color32) {
+    p.rect_filled(r, CornerRadius::same((r.height() * 0.225).round() as u8), w::LOGO_GRAY);
+    let Some(tex) = w::mark_texture(p.ctx()) else { return };
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.image(tex.id(), r, uv, mix(w::LOGO_GRAY, TEXT, 0.18));
+    let full = Rect::from_min_max(pos2(r.left(), r.bottom() - r.height() * share.clamp(0.0, 1.0)), r.max);
+    p.with_clip_rect(full.intersect(p.clip_rect())).image(tex.id(), r, uv, color);
 }
 
 /// Rolls `from` over to `to` character by character (an odometer); `k` 0..1. Returns the width used.
@@ -108,20 +50,9 @@ pub fn odometer(p: &Painter, at: Pos2, from: &str, to: &str, k: f32, font: egui:
 
 fn mb(b: u64) -> String { format!("{:.1} MB", b as f64 / 1e6) }
 
-/// Strain, necking and gauge colour for the current phase at egui time `now`.
-fn pose(s: &State, now: f64) -> (f32, f32, Color32) {
-    let still = w::reduced_motion();
-    let since = (now - s.upd.phase_t) as f32;
-    match &s.upd.phase {
-        Phase::Downloading => {
-            let wobble = if still { 0.0 } else { 0.012 * (now as f32 * 17.0).sin() };
-            (s.upd.shown * 0.85 + wobble, 0.0, WARM)
-        }
-        Phase::Verifying => (0.85 + 0.12 * ease_out_cubic(since / 0.8), 0.35 * ease_out_cubic(since / 0.8), WARM),
-        Phase::Ready => (if still { 0.0 } else { 0.97 * spring_back(since * 1.2) }, 0.0, MINT),
-        Phase::Failed(_) => (0.0, 0.0, EMBER),
-        _ => (0.0, 0.0, WARM),
-    }
+/// How full the mark is, and its colour, in the current phase.
+fn pose(s: &State) -> (f32, Color32) {
+    match &s.upd.phase { Phase::Downloading => (s.upd.shown, WARM), Phase::Ready => (1.0, MINT), Phase::Failed(_) => (1.0, EMBER), _ => (1.0, TEXT) }
 }
 
 fn animating(s: &State, now: f64) -> bool {
@@ -148,7 +79,7 @@ fn status_line(s: &State) -> (String, Color32) {
         Phase::Available => (format!("Tensile {ver} is available"), TEXT2),
         Phase::Downloading => {
             let (d, tot) = s.upd.bytes();
-            (format!("Downloading {}%  ·  {} of {}", (s.upd.fraction() * 100.0).round() as i64, mb(d), mb(tot)), TEXT2)
+            (format!("Downloading {}%, {} of {}", (s.upd.fraction() * 100.0).round() as i64, mb(d), mb(tot)), TEXT2)
         }
         Phase::Verifying => ("Checking the checksum and signature".into(), TEXT2),
         Phase::Ready => ("Downloaded and verified".into(), MINT),
@@ -169,23 +100,22 @@ pub fn sidebar_card(ui: &mut Ui, s: &mut State) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 60.0), Sense::click());
     let p = ui.painter().clone();
     p.rect_filled(rect, CornerRadius::same(12), if resp.hovered() { LIFT } else { RAISED2 });
-    let (strain, neck, mark) = pose(s, now);
-    specimen(&p, Rect::from_min_size(rect.min + vec2(8.0, 6.0), vec2(26.0, 48.0)), strain, neck, 0.0, TEXT, mark);
-    let x = rect.left() + 42.0;
+    let (share, color) = pose(s);
+    mark(&p, Rect::from_min_size(rect.min + vec2(11.0, 12.0), vec2(34.0, 34.0)), share, color);
+    let x = rect.left() + 56.0;
     p.text(pos2(x, rect.top() + 12.0), Align2::LEFT_TOP, format!("Update {ver}"), t::ui_m(12.0), TEXT);
     let (line, c) = match s.upd.phase {
         Phase::Ready => ("Restart to update".to_string(), MINT),
         Phase::Available => ("Click to download".to_string(), TEXT3),
-        Phase::Downloading => { let (d, tot) = s.upd.bytes(); (format!("{}% · {:.1}/{:.1} MB", (s.upd.fraction() * 100.0).round() as i64, d as f64 / 1e6, tot as f64 / 1e6), TEXT2) }
+        Phase::Downloading => { let (d, tot) = s.upd.bytes(); (format!("{}%, {:.1}/{:.1} MB", (s.upd.fraction() * 100.0).round() as i64, d as f64 / 1e6, tot as f64 / 1e6), TEXT2) }
         Phase::Verifying => ("Verifying".to_string(), TEXT2),
-        _ => { let (l, c) = status_line(s); (l.replace("  ·  ", " · "), c) }
+        _ => { let (l, c) = status_line(s); (l, c) }
     };
     let galley = p.layout_no_wrap(views::cut(&line, 34).to_string(), t::mono(9.0), c);
     p.galley(pos2(x, rect.top() + 32.0), galley, c);
     if matches!(s.upd.phase, Phase::Downloading | Phase::Verifying) {
         let bar = Rect::from_min_size(pos2(rect.left() + 12.0, rect.bottom() - 5.0), vec2(width - 24.0, 2.0));
-        p.rect_filled(bar, CornerRadius::same(1), mix(RAISED2, TEXT, 0.12));
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * s.upd.shown.clamp(0.0, 1.0), 2.0)), CornerRadius::same(1), WARM);
+        crate::shapes::gauge(&p, bar, s.upd.shown, WARM);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     if resp.on_hover_text("Open the update").clicked() {
@@ -195,7 +125,7 @@ pub fn sidebar_card(ui: &mut Ui, s: &mut State) {
     if animating(s, now) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(16)); }
 }
 
-/// The update sheet: the specimen, the version rolling over, release notes, progress and the actions.
+/// The update sheet: the mark, the version rolling over, release notes, progress and the actions.
 pub fn sheet(ctx: &egui::Context, s: &mut State) {
     if !s.upd.sheet { return; }
     tick(s, ctx);
@@ -212,15 +142,14 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
         ui.set_width(620.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
-            let (sr, _) = ui.allocate_exact_size(vec2(130.0, 250.0), Sense::hover());
-            ui.painter().rect_filled(sr, CornerRadius::same(14), BASE);
-            let (strain, neck, mark) = pose(s, now);
-            specimen(ui.painter(), sr.shrink2(vec2(22.0, 14.0)), strain, neck, 0.0, TEXT, mark);
+            let (sr, _) = ui.allocate_exact_size(vec2(130.0, 130.0), Sense::hover());
+            let (share, color) = pose(s);
+            mark(ui.painter(), sr, share, color);
             ui.vertical(|ui| {
                 ui.set_width(468.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.horizontal(|ui| {
-                    w::eyebrow(ui, "Update");
+                    w::label(ui, "Update");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::icon(ui, "✕", 24.0, false).on_hover_text("Close").clicked() { close = true; } });
                 });
                 // The new version; when it becomes ready the number rolls over from this version to the new one.
@@ -244,14 +173,13 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
                 let (line, c) = status_line(s);
                 if matches!(s.upd.phase, Phase::Downloading | Phase::Verifying) {
                     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-                    ui.painter().rect_filled(bar, CornerRadius::same(4), mix(BASE, TEXT, 0.14));
-                    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * s.upd.shown.clamp(0.0, 1.0), bar.height())), CornerRadius::same(4), WARM);
+                    crate::shapes::gauge(ui.painter(), bar, s.upd.shown, WARM);
                     let mut detail = line.clone();
                     if let (Phase::Downloading, Some(st)) = (&s.upd.phase, s.upd.download_started) {
                         let (d, tot) = s.upd.bytes();
                         let secs = st.elapsed().as_secs_f64().max(0.2);
                         let rate = d as f64 / secs;
-                        if rate > 1000.0 && d > 0 { detail += &format!("  ·  {:.1} MB/s  ·  {} s left", rate / 1e6, ((tot.saturating_sub(d)) as f64 / rate).ceil() as i64); }
+                        if rate > 1000.0 && d > 0 { detail += &format!(", {:.1} MB/s, {} s left", rate / 1e6, ((tot.saturating_sub(d)) as f64 / rate).ceil() as i64); }
                     }
                     w::text(ui, detail, t::mono(9.5), c);
                 } else if !line.is_empty() {
@@ -283,14 +211,13 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
     if animating(s, now) { ctx.request_repaint_after(std::time::Duration::from_millis(16)); }
 }
 
-/// Full-window install animation: the specimen is pulled until it breaks, the halves part, the version rolls over,
-/// then the app quits and the installer reopens the new version.
+/// Full-window install screen: the mark fills while the version rolls over, then the app quits and the installer reopens the new version.
 pub fn install_overlay(ctx: &egui::Context, s: &mut State) {
     let (Phase::Installing, Some(t0)) = (&s.upd.phase, s.upd.install_t) else { return };
     let now = ctx.input(|i| i.time);
     let e = s.upd.freeze_install.unwrap_or((now - t0) as f32);
     let still = w::reduced_motion();
-    let total = if still { 0.4 } else { 1.9 };
+    let total = if still { 0.4 } else { 1.4 };
     let screen = ctx.content_rect();
     let rel_v = s.upd.release.as_ref().map(|r| r.version.clone()).unwrap_or_default();
     egui::Area::new(Id::new("update-install")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -300,23 +227,18 @@ pub fn install_overlay(ctx: &egui::Context, s: &mut State) {
         let cover = if still { 1.0 } else { ease_out_cubic(e / 0.28) };
         let cr = Rect::from_center_size(r.center(), vec2(r.width(), r.height() * cover));
         p.rect_filled(cr, 0.0, CANVAS);
-        let (strain, neck, frac) = if still { (0.0, 0.0, 0.0) } else {
-            let pull = ease_in_out((e - 0.15) / 0.45);
-            (pull, ease_out_cubic((e - 0.40) / 0.25), ease_out_cubic((e - 0.62) / 0.55))
-        };
-        let spec = Rect::from_center_size(r.center() - vec2(0.0, 70.0), vec2(120.0, 250.0));
+        let spec = Rect::from_center_size(r.center() - vec2(0.0, 70.0), vec2(120.0, 120.0));
         if cover > 0.6 {
-            specimen(p, spec, strain, neck, frac, TEXT, if frac > 0.0 { MINT } else { WARM });
+            mark(p, spec, if still { 1.0 } else { ease_in_out((e - 0.15) / 0.8) }, TEXT);
             let font = t::display(26.0);
             let lead = p.layout_no_wrap("Installing Tensile ".into(), font.clone(), TEXT);
             let num_w = p.layout_no_wrap(rel_v.clone(), font.clone(), TEXT).size().x;
             let total_w = lead.size().x + num_w;
-            // Below the farthest the lower half travels (stretched length plus the fracture gap).
-            let y = spec.center().y + spec.height() * 0.66 + 26.0;
+            let y = spec.bottom() + 34.0;
             let x0 = r.center().x - total_w / 2.0;
             let lw = lead.size().x;
             p.galley(pos2(x0, y), lead, TEXT);
-            let k = if still { 1.0 } else { ease_out_cubic((e - 0.9) / 0.6) };
+            let k = if still { 1.0 } else { ease_out_cubic((e - 0.4) / 0.6) };
             odometer(p, pos2(x0 + lw, y), tensile_core::updates::current_version(), &rel_v, k, font, TEXT);
             p.text(pos2(r.center().x, y + 44.0), Align2::CENTER_TOP, "Tensile closes and reopens on the new version.", t::ui(12.0), TEXT3);
         }

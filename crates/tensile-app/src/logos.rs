@@ -10,13 +10,18 @@ macro_rules! logo {
     ($name:literal, $tile:expr) => { Logo { file: $name, bytes: include_bytes!(concat!("../assets/logos/", $name, ".png")), tile: $tile } };
 }
 
-/// `tile`: the artwork is a full square (an avatar or app icon) and is drawn smaller inside the dark tile.
+/// `tile`: the artwork is a full square (an avatar or app icon) and fills the tile instead of sitting on one.
 static LOGOS: &[Logo] = &[
     logo!("claudecode-color", false), logo!("anthropic", false), logo!("openai", false), logo!("codex-color", true),
     logo!("antigravity-color", false), logo!("opencode", false), logo!("gemini-color", false), logo!("geminicli-color", true),
     logo!("grok", false), logo!("xai", false), logo!("apple", false), logo!("lmstudio", false), logo!("ollama", false),
     logo!("openrouter", false), logo!("groq", false), logo!("deepseek-color", false), logo!("mistral-color", false),
     logo!("ggml", true), logo!("mlx", true), logo!("claude-color", false),
+    logo!("grokbot", false),
+    // Services in the connector catalog.
+    logo!("context7", true), logo!("devin-color", false), logo!("microsoft-color", false), logo!("cloudflare-color", false), logo!("huggingface-color", false),
+    logo!("exa-color", false), logo!("github", false), logo!("notion", false), logo!("linear", false), logo!("sentry", false), logo!("supabase", false),
+    logo!("stripe", false), logo!("atlassian", false), logo!("playwright", false),
 ];
 
 /// The logo file for an agent family ("Claude Code", "Codex CLI", "LM Studio", "Google Gemini"…).
@@ -31,6 +36,7 @@ pub fn file_for(family: &str) -> Option<&'static str> {
         "gemini cli" => "geminicli-color",
         "google gemini" | "gemini" => "gemini-color",
         "grok build" | "grok" => "grok",
+        "grok bot" => "grokbot",
         "xai" => "xai",
         "apple intelligence" => "apple",
         "lm studio" => "lmstudio",
@@ -42,6 +48,20 @@ pub fn file_for(family: &str) -> Option<&'static str> {
         "mistral" => "mistral-color",
         "llama.cpp" => "ggml",
         "mlx-lm" | "mlx" => "mlx",
+        "context7" => "context7",
+        "deepwiki" => "devin-color",
+        "microsoft learn" => "microsoft-color",
+        "cloudflare docs" | "cloudflare" => "cloudflare-color",
+        "hugging face" => "huggingface-color",
+        "exa" => "exa-color",
+        "github" => "github",
+        "notion" => "notion",
+        "linear" => "linear",
+        "sentry" => "sentry",
+        "supabase" => "supabase",
+        "stripe" => "stripe",
+        "atlassian" => "atlassian",
+        "playwright" => "playwright",
         _ if f.contains("claude") => "claude-color",
         _ => return None,
     })
@@ -70,6 +90,7 @@ pub fn brand_color(family: &str) -> Color32 {
         Some("antigravity-color") => Color32::from_rgb(0xF5, 0xB4, 0x00),
         Some("gemini-color" | "geminicli-color") => Color32::from_rgb(0x5B, 0x8D, 0xEF),
         Some("grok" | "xai") => Color32::from_rgb(0xE8, 0xE8, 0xE8),
+        Some("grokbot") => Color32::from_rgb(0xA9, 0xB4, 0xC2),
         Some("opencode") => Color32::from_rgb(0xB8, 0xBE, 0xC6),
         Some("lmstudio") => Color32::from_rgb(0x7D, 0xB8, 0xF0),
         Some("ollama") => Color32::from_rgb(0xC4, 0xDA, 0xD4),
@@ -86,9 +107,12 @@ pub fn brand_color(family: &str) -> Color32 {
 pub fn paint(p: &Painter, r: Rect, family: &str) -> bool {
     let Some(file) = file_for(family) else { return false };
     let Some((tex, tile)) = texture(p.ctx(), file) else { return false };
-    p.rect_filled(r, soft(r.height(), 26.0), mix(BASE, TEXT, 0.07));
-    let inset = if tile { 0.2 } else { 0.17 };
-    let img = r.shrink(r.width() * inset);
+    // An app icon or avatar brings its own tile.
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let rad = (r.height() * 0.26).min(16.0);
+    if tile || file == "grokbot" { p.add(egui::epaint::RectShape::filled(r, rad, Color32::WHITE).with_texture(tex.id(), uv)); return true; }
+    p.rect_filled(r, rad, RAISED2);
+    let img = r.shrink(r.width() * 0.2);
     p.image(tex.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     true
 }
@@ -96,7 +120,7 @@ pub fn paint(p: &Painter, r: Rect, family: &str) -> bool {
 /// Snapshot helper: every logo with the family it stands for.
 #[allow(dead_code)]
 pub fn sheet(ui: &mut egui::Ui) {
-    let fams = ["Claude Code", "Codex CLI", "Antigravity CLI", "OpenCode", "Gemini CLI", "Grok Build", "Apple Intelligence", "LM Studio", "Ollama",
+    let fams = ["Claude Code", "Codex CLI", "Antigravity CLI", "OpenCode", "Gemini CLI", "Grok Build", "Grok Bot", "Apple Intelligence", "LM Studio", "Ollama",
         "llama.cpp", "MLX-LM", "Anthropic", "OpenAI", "Google Gemini", "OpenRouter", "Groq", "DeepSeek", "Mistral", "xAI", "Colibri"];
     egui::Grid::new("logo-sheet").spacing(vec2(18.0, 14.0)).show(ui, |ui| {
         for (i, f) in fams.iter().enumerate() {
@@ -115,8 +139,8 @@ pub fn sheet(ui: &mut egui::Ui) {
 mod tests {
     #[test]
     fn every_mapped_family_has_an_embedded_logo_that_decodes() {
-        for fam in ["Claude Code", "Codex CLI", "Antigravity CLI", "OpenCode", "Gemini CLI", "Grok Build", "Apple Intelligence", "LM Studio", "Ollama",
-                    "llama.cpp", "MLX-LM", "Anthropic", "OpenAI", "Google Gemini", "OpenRouter", "Groq", "DeepSeek", "Mistral", "xAI"] {
+        for fam in ["Claude Code", "Codex CLI", "Antigravity CLI", "OpenCode", "Gemini CLI", "Grok Build", "Grok Bot", "Apple Intelligence", "LM Studio", "Ollama",
+                    "llama.cpp", "MLX-LM", "Anthropic", "OpenAI", "Google Gemini", "OpenRouter", "Groq", "DeepSeek", "Mistral", "xAI"].into_iter().chain(tensile_core::mcp::CATALOG.iter().map(|p| p.name).filter(|n| *n != "Files")) {
             let f = super::file_for(fam).unwrap_or_else(|| panic!("no logo for {fam}"));
             let l = super::LOGOS.iter().find(|l| l.file == f).unwrap_or_else(|| panic!("{f} not embedded"));
             let img = image::load_from_memory(l.bytes).unwrap();

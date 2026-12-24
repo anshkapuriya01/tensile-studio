@@ -30,6 +30,13 @@ fn snapshot_files() -> Vec<PathBuf> {
     std::env::var("TENSILE_SNAPSHOT_ATTACH").unwrap_or_default().split(',').map(|p| PathBuf::from(p.trim())).filter(|p| p.exists()).collect()
 }
 
+/// TENSILE_WINDOW=WxH.
+pub fn window_size() -> Option<[f32; 2]> {
+    let v = std::env::var("TENSILE_WINDOW").ok()?;
+    let (w, h) = v.split_once('x')?;
+    Some([w.parse().ok()?, h.parse().ok()?])
+}
+
 impl Driver {
     pub fn from_env() -> Option<Driver> {
         let dir = PathBuf::from(std::env::var("TENSILE_SNAPSHOT_DIR").ok()?);
@@ -43,6 +50,10 @@ impl Driver {
     pub fn step(&mut self, ctx: &egui::Context, s: &mut State) {
         ctx.request_repaint_after(Duration::from_millis(100));
         if std::mem::take(&mut self.close_viewer) { s.viewer = None; }
+        // A window manager may resize the new window: hold it at the asked size.
+        if let Some(want) = window_size().map(egui::Vec2::from) {
+            if (ctx.content_rect().size() - want).abs().max_elem() > 1.0 { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want)); }
+        }
         let Some(step) = self.steps.get(self.i).cloned() else {
             if self.quit { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
             return;
@@ -124,7 +135,7 @@ impl Driver {
         // `preview:<path relative to the workspace>` (explorer preview, highlighted). Each starts from a clean screen.
         if !self.started {
             self.started = true;
-            s.ov.palette = false; s.ov.guide = false; s.ov.first_run = false;
+            s.ov.palette = false; s.ov.guide = false; s.ov.first_run = false; s.show_new_project = false; s.show_clone = false;
             egui::Popup::close_all(ctx);
             if step != "terminal" { s.show_terminal = false; }
             if !step.starts_with("preview") { s.preview = None; }
@@ -190,6 +201,14 @@ impl Driver {
                     s.cloud.billing_t = now;
                     s.cloud.freeze = std::env::var("TENSILE_SNAPSHOT_BILLING_AT").ok().and_then(|v| v.parse().ok());
                 }
+                "new-project" => { s.show_new_project = true; }
+                "clone" => { s.show_new_project = false; s.show_clone = true; }
+                // The card an agent's request puts up, with a made-up request (it stays open, so list it last).
+                "permission" => {
+                    s.show_new_project = false; s.show_clone = false;
+                    s.control_requests.push(tensile_core::permissions::ControlRequest { id: "snapshot".into(), kind: tensile_core::permissions::ControlKind::Connector,
+                        what: "Notion: create_page\n{\n  \"title\": \"Release notes\"\n}".into(), agent: Some("Example agent".into()), thread: None, workspace: None, created: 0.0, exec: None, token: None, run: None });
+                }
                 "discover" => { s.section = crate::state::Section::Home; s.selected_thread = None; if !s.discovering { s.refresh_agents(); } }
                 // The terminal drawer with a command typed into its shell (TENSILE_SNAPSHOT_TERM, default `ls -la`).
                 "terminal" => {
@@ -198,6 +217,7 @@ impl Driver {
                     self.term_cmd = Some(cmd);
                 }
                 // Popups: the model picker (T3 Code style) and the bottom bar's tools menu.
+                "effort" | "lens" => { s.section = crate::state::Section::Home; s.selected_thread = None; }
                 "picker" => { s.section = crate::state::Section::Home; s.selected_thread = None; egui::Popup::open_id(ctx, egui::Id::new("composer-agent")); }
                 "picker-search" => { s.section = crate::state::Section::Home; s.selected_thread = None; egui::Popup::open_id(ctx, egui::Id::new("composer-agent"));
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("composer-agent").with("q"), std::env::var("TENSILE_SNAPSHOT_PALETTE").unwrap_or_else(|_| "gpt".into()))); }
@@ -250,6 +270,8 @@ impl Driver {
         }
         // Popups close when the screen behind them changes, so keep them open until the shot.
         if matches!(step.as_str(), "picker" | "picker-search") { egui::Popup::open_id(ctx, egui::Id::new("composer-agent")); }
+        if step == "effort" { egui::Popup::open_id(ctx, egui::Id::new("composer-effort")); }
+        if step == "lens" { ctx.request_repaint(); }
         if step == "tools-pop" { egui::Popup::open_id(ctx, egui::Id::new("tools-pop")); }
         if step == "terminal" {
             // Type once the shell has drawn its prompt.
@@ -258,14 +280,15 @@ impl Driver {
         if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("snapshot-play"))).unwrap_or(false) {
             if let Some(v) = s.viewer.as_mut() { v.play_current(); }
         }
-        if matches!(step.as_str(), "palette" | "guide" | "firstrun" | "suggest" | "discover" | "update" | "update-ready" | "installing" | "terminal" | "picker" | "picker-search" | "tools-pop" | "icons" | "logos" | "attach" | "thread-open")
+        if matches!(step.as_str(), "palette" | "guide" | "firstrun" | "suggest" | "discover" | "update" | "update-ready" | "installing" | "terminal" | "picker" | "picker-search" | "tools-pop" | "icons" | "logos" | "attach" | "thread-open" | "effort" | "lens")
             || step.starts_with("preview:") || step.starts_with("palette=") || step.starts_with("viewer") {
             let waited = Instant::now() > self.since + Duration::from_secs(25);
             let ready = match step.as_str() {
                 "suggest" => !s.discovering && !s.sug.pending && s.sug.result.is_some(),
                 "discover" => s.discovering,
                 "terminal" => self.term_cmd.is_none() && Instant::now() > self.since + Duration::from_millis(3000),
-                "picker" | "picker-search" | "tools-pop" => Instant::now() > self.since + Duration::from_millis(900) && !s.agents.is_empty(),
+                "lens" => Instant::now() > self.since + Duration::from_millis(2500),
+                "picker" | "picker-search" | "tools-pop" | "effort" => Instant::now() > self.since + Duration::from_millis(900) && !s.discovering && !s.agents.is_empty(),
                 "attach" => Instant::now() > self.since + Duration::from_millis(3500),
                 _ if step.starts_with("viewer") => Instant::now() > self.since + Duration::from_millis(if step.starts_with("viewer-play") { 2600 } else { 3500 }),
                 _ if step.starts_with("preview:") => s.preview.as_ref().is_some_and(|p| p.1.is_some()) && Instant::now() > self.since + Duration::from_millis(1500),
@@ -276,6 +299,13 @@ impl Driver {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(step.clone())));
             }
             return;
+        }
+        // `connectors:<catalog id>`: its page with the example run (added when it isn't there yet: point
+        // TENSILE_APP_SUPPORT at a scratch folder so it doesn't land in the real settings).
+        if let Some(id) = step.strip_prefix("connectors:").filter(|i| !matches!(*i, "custom" | "end" | "grok-bot" | "grok-bot-on")).map(String::from) {
+            s.section = crate::state::Section::Connectors;
+            let ready = s.connector_demo(&id) || Instant::now() > self.since + Duration::from_secs(40);
+            if !ready { self.since = self.since.max(Instant::now() + Duration::from_millis(900)); return; }
         }
         let (sec, sub) = step.split_once(':').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((step.clone(), None));
         // Pull requests: wait until gh was checked (and the list loaded when there is one).
@@ -300,6 +330,14 @@ impl Driver {
             Some("models") => s.library_tab = LibraryTab::Models,
             Some("models-local") => { s.library_tab = LibraryTab::Models; if !self.requested && Instant::now() + Duration::from_millis(600) >= self.since { ctx.data_mut(|d| d.insert_temp(egui::Id::new("scroll-local-models"), true)); } }
             Some("usage") => s.library_tab = LibraryTab::Usage,
+            Some("custom") if sec == "connectors" => s.mcp.page = crate::views::connectors::Page::Custom,
+            // Connected, for the picture only: nothing is saved.
+            Some("grok-bot-on") => {
+                s.mcp.page = crate::views::connectors::Page::GrokBot;
+                if s.agent(Some(tensile_core::exec::grok_bot::AGENT_ID)).is_none() { s.agents.push(tensile_core::discovery::grok_bot_agent()); }
+            }
+            Some("grok-bot") => s.mcp.page = crate::views::connectors::Page::GrokBot,
+            None if sec == "connectors" => s.mcp.page = Default::default(),
             Some("skills") => s.library_tab = LibraryTab::Skills,
             Some("thread") => { if s.selected_thread.is_none() { s.selected_thread = s.threads().first().map(|t| t.id.clone()); } }
             Some("tools-tab") => s.run_tab = RunTab::Tools,
@@ -388,4 +426,11 @@ pub fn write_png(path: &Path, img: &egui::ColorImage) -> std::io::Result<()> {
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
     std::fs::write(path, out)
+}
+
+/// The pointer the `lens` step rests at TENSILE_SNAPSHOT_POINTER ("x,y" in points), to see the magnification.
+pub fn pointer() -> Option<egui::Pos2> {
+    let v = std::env::var("TENSILE_SNAPSHOT_POINTER").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some(egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
 }

@@ -1,7 +1,7 @@
 //! Every agent and model on this Mac: agent CLIs on PATH, LM Studio / Ollama / llama.cpp / MLX servers, Colibri,
 //! AirLLM, cloud APIs with keys, custom CLIs. Port of Discovery.swift. Probes run in parallel with short timeouts.
 //! Apple's on-device model needs the Swift-only Foundation Models framework, so it is listed unavailable.
-use crate::exec::{j, local_servers};
+use crate::exec::{effort, j, local_servers};
 use crate::model::{AgentDescriptor, AgentKind, Backend};
 use crate::service_keys::CloudProvider;
 use crate::settings::StudioSettings;
@@ -11,7 +11,7 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct CliDef { pub id: &'static str, pub family: &'static str, pub binary: &'static str, pub backend: Backend, pub install: &'static str }
@@ -62,6 +62,9 @@ pub async fn discover_all(settings: &StudioSettings) -> Vec<AgentDescriptor> {
     let batches = tokio::time::timeout(std::time::Duration::from_secs(60), join_all(probes)).await.unwrap_or_default();
     let mut seen = HashSet::new();
     let mut all: Vec<AgentDescriptor> = batches.into_iter().flatten().filter(|a| seen.insert(a.id.clone())).collect();
+    for a in all.iter_mut().filter(|a| a.kind == AgentKind::Local) { a.efforts = effort::documented(&a.provider_id, &a.model); }
+    // Looked up last: it may have been connected or removed while the slow probes ran.
+    all.extend(tokio::task::spawn_blocking(grok_bot).await.unwrap_or_default());
     all.sort_by(|a, b| {
         kind_order(a.kind).cmp(&kind_order(b.kind))
             .then_with(|| a.family.cmp(&b.family))
@@ -94,17 +97,31 @@ pub async fn cli_agents(def: &CliDef) -> Vec<AgentDescriptor> {
     // (row key, the model passed to the CLI, display name). The key is the row id after "<cli>:" and is what settings
     // remember; for most CLIs it is the model itself.
     let same = |(m, n): (String, String)| (m.clone(), m, n);
+    let mut efforts: HashMap<String, Vec<String>> = HashMap::new();
     let mut models: Vec<(String, String, String)> = vec![("default".into(), "default".into(), format!("{} (default model)", def.family))];
     match def.backend {
-        Backend::ClaudeCode => models.extend(claude_code_models().await),
-        Backend::Codex => models.extend(tokio::task::spawn_blocking(codex_models_live).await.unwrap_or_default().into_iter().map(same)),
+        Backend::ClaudeCode => {
+            models.extend(claude_code_models().await);
+            // From the list just fetched (or the last one); a model it says nothing about gets what the CLI takes.
+            let list: Vec<ClaudeModel> = read_json(&claude_cache()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+            for (_, m, _) in &models { efforts.insert(m.clone(), list.iter().find(|x| x.id == *m).and_then(|x| x.efforts.clone()).unwrap_or_else(effort::claude_cli)); }
+        }
+        Backend::Codex => {
+            models.extend(tokio::task::spawn_blocking(codex_models_live).await.unwrap_or_default().into_iter().map(same));
+            efforts = read_json(&crate::paths::home().join(".codex/models_cache.json")).map(|v| effort::of_codex(&v)).unwrap_or_default();
+            let common = effort::shared(models.iter().filter_map(|m| efforts.get(&m.1)));
+            efforts.insert("default".into(), common);
+        }
         Backend::Antigravity => {
             let r = shell::capture(&bin, &["models"], None, 20.0).await;
             models.extend(parse_agy_models(&r.stdout).into_iter().map(same));
+            // Its other rows have the level in the model name.
+            efforts.insert("default".into(), ["low", "medium", "high", "xhigh"].map(String::from).into());
         }
         Backend::Opencode => {
             static ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\w.-]+/[\w.:@-]+$").unwrap());
-            let r = shell::capture(&bin, &["models"], None, 20.0).await;
+            let r = shell::capture(&bin, &["models", "--verbose"], None, 20.0).await;
+            efforts = effort::of_opencode(&r.stdout);
             models.extend(r.stdout.lines().map(str::trim).filter(|l| ID.is_match(l)).take(40).map(|l| (l.to_string(), l.to_string(), l.to_string())));
         }
         Backend::GeminiCli => {
@@ -114,7 +131,15 @@ pub async fn cli_agents(def: &CliDef) -> Vec<AgentDescriptor> {
         Backend::GrokBuild => {
             // Every model the signed-in account offers, uncapped: with a cursor.com login that is Cursor's catalogue.
             let r = shell::capture(&bin, &["models"], None, 30.0).await;
-            models.extend(crate::exec::grok::parse_models(&r.stdout).into_iter().map(same));
+            let list = crate::exec::grok::parse_models(&r.stdout);
+            // `grok models` has just refreshed this cache. Without it (a plain xAI account), what xAI documents.
+            let cache = read_json(&crate::paths::home().join(".grok/agent-host/models_cache.json")).map(|v| effort::of_grok(&v)).unwrap_or_default();
+            for (m, name) in &list {
+                let e = cache.get(m).cloned().unwrap_or_else(|| effort::documented(def.id, m));
+                if name.ends_with("(default)") { efforts.insert("default".into(), e.clone()); }
+                efforts.insert(m.clone(), e);
+            }
+            models.extend(list.into_iter().map(same));
         }
         _ => {}
     }
@@ -123,6 +148,7 @@ pub async fn cli_agents(def: &CliDef) -> Vec<AgentDescriptor> {
         let mut a = AgentDescriptor::new(&format!("{}:{key}", def.id), &name, def.family, AgentKind::CliAgent, def.backend, &model, def.id);
         a.binary = Some(bin.clone());
         a.status_note = version.clone();
+        a.efforts = efforts.get(&model).cloned().unwrap_or_default();
         a
     }).collect()
 }
@@ -135,7 +161,7 @@ pub async fn cli_agents(def: &CliDef) -> Vec<AgentDescriptor> {
 /// family alias (`claude-code:opus`), so a saved choice moves to the next version when it comes out. With no list at
 /// all, the aliases run as they are (Claude Code resolves them).
 pub async fn claude_code_models() -> Vec<(String, String, String)> {
-    let cache = crate::paths::cache_dir().join("claude-models.json");
+    let cache = claude_cache();
     let live = fetch_claude_models().await;
     let list = match live {
         Some(l) if !l.is_empty() => {
@@ -151,7 +177,9 @@ pub async fn claude_code_models() -> Vec<(String, String, String)> {
 
 /// One entry of Anthropic's `/v1/models` list.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ClaudeModel { pub id: String, #[serde(default)] pub display_name: String, #[serde(default)] pub created_at: String }
+pub struct ClaudeModel { pub id: String, #[serde(default)] pub display_name: String, #[serde(default)] pub created_at: String,
+    #[serde(default)] pub efforts: Option<Vec<String>> }
+fn claude_cache() -> std::path::PathBuf { crate::paths::cache_dir().join("claude-models.json") }
 
 async fn fetch_claude_models() -> Option<Vec<ClaudeModel>> {
     let url = "https://api.anthropic.com/v1/models?limit=100";
@@ -170,7 +198,7 @@ async fn fetch_claude_models() -> Option<Vec<ClaudeModel>> {
     let v = res.ok()?;
     Some(j::arr(&v, "data").iter().filter_map(|m| {
         let id = j::s(m, "id")?.to_string();
-        Some(ClaudeModel { display_name: j::s(m, "display_name").unwrap_or(&id).to_string(), created_at: j::s(m, "created_at").unwrap_or("").to_string(), id })
+        Some(ClaudeModel { display_name: j::s(m, "display_name").unwrap_or(&id).to_string(), created_at: j::s(m, "created_at").unwrap_or("").to_string(), efforts: effort::of_claude(m), id })
     }).collect())
 }
 
@@ -513,6 +541,16 @@ pub fn airllm_candidates() -> Vec<String> {
 
 // MARK: cloud
 
+pub fn grok_bot_agent() -> AgentDescriptor {
+    use crate::exec::grok_bot::{ACCOUNT, AGENT_ID, FAMILY};
+    let mut a = AgentDescriptor::new(AGENT_ID, FAMILY, FAMILY, AgentKind::Cloud, Backend::GrokBot, "default", ACCOUNT);
+    a.status_note = Some("Works on its own computer in the cloud".into());
+    a
+}
+
+/// Listed once its webhook is saved (only looks whether the entry exists, so macOS never asks).
+fn grok_bot() -> Vec<AgentDescriptor> { if crate::keychain::exists(crate::exec::grok_bot::ACCOUNT) { vec![grok_bot_agent()] } else { vec![] } }
+
 static SKIP_MODELS: Lazy<Regex> = Lazy::new(|| Regex::new("(?i)embed|whisper|tts|dall-e|image|moderation|rerank|guard|transcribe|audio|realtime|search").unwrap());
 
 pub async fn cloud(p: &CloudProvider) -> Vec<AgentDescriptor> {
@@ -521,16 +559,21 @@ pub async fn cloud(p: &CloudProvider) -> Vec<AgentDescriptor> {
     let named = |v: &Value, list: &str, id_key: &str, name_key: &str| -> Vec<(String, String)> {
         j::arr(v, list).iter().filter_map(|m| { let id = j::s(m, id_key)?; Some((id.to_string(), j::s(m, name_key).unwrap_or(id).to_string())) }).collect()
     };
+    // The efforts the list itself gives, by model; the rest come from the provider's documentation.
+    let mut efforts: HashMap<String, Vec<String>> = HashMap::new();
     let res = match p.backend {
         Backend::Anthropic => crate::exec::http::get_json(&format!("{}/v1/models?limit=100", p.base_url),
             &[("x-api-key", &key), ("anthropic-version", crate::exec::http::ANTHROPIC_VERSION)], 6.0).await
-            .map(|v| named(&v, "data", "id", "display_name")),
+            .map(|v| { efforts = j::arr(&v, "data").iter().filter_map(|m| Some((j::s(m, "id")?.to_string(), effort::of_claude(m)?))).collect(); named(&v, "data", "id", "display_name") }),
         Backend::Gemini => crate::exec::http::get_json(&format!("{}/models?pageSize=200", p.base_url), &[("x-goog-api-key", &key)], 6.0).await
             .map(|v| j::arr(&v, "models").iter().filter(|m| j::strs(m, "supportedGenerationMethods").iter().any(|s| s == "generateContent"))
                 .filter_map(|m| { let id = j::s(m, "name")?.replace("models/", ""); Some((id.clone(), j::s(m, "displayName").map(String::from).unwrap_or(id))) })
                 .filter(|(n, _)| n.contains("gemini") || n.contains("gemma")).collect()),
         _ => crate::exec::http::get_json(&format!("{}/models", p.base_url), &[("authorization", &format!("Bearer {key}"))], 6.0).await
-            .map(|v| j::arr(&v, "data").iter().filter_map(|m| j::s(m, "id").map(|id| (id.to_string(), id.to_string()))).filter(|(id, _)| !SKIP_MODELS.is_match(id)).collect()),
+            .map(|v| {
+                if p.id == "openrouter" { efforts = j::arr(&v, "data").iter().filter_map(|m| Some((j::s(m, "id")?.to_string(), effort::of_openrouter(m)))).collect(); }
+                j::arr(&v, "data").iter().filter_map(|m| j::s(m, "id").map(|id| (id.to_string(), id.to_string()))).filter(|(id, _)| !SKIP_MODELS.is_match(id)).collect()
+            }),
     };
     let mut ids = res.unwrap_or_default();
     if ids.is_empty() { ids = p.default_models.iter().map(|s| (s.to_string(), s.to_string())).collect(); }
@@ -538,6 +581,7 @@ pub async fn cloud(p: &CloudProvider) -> Vec<AgentDescriptor> {
         let mut a = AgentDescriptor::new(&format!("{}:{m}", p.id), &name, p.name, AgentKind::Cloud, p.backend, &m, p.id);
         a.base_url = Some(p.base_url.into());
         a.status_note = Some("Your API key".into());
+        a.efforts = efforts.get(&m).cloned().unwrap_or_else(|| effort::documented(p.id, &m));
         a
     }).collect()
 }
@@ -548,7 +592,7 @@ mod tests {
 
     #[test]
     fn newest_claude_of_each_family_with_its_version() {
-        let m = |id: &str, name: &str, at: &str| ClaudeModel { id: id.into(), display_name: name.into(), created_at: at.into() };
+        let m = |id: &str, name: &str, at: &str| ClaudeModel { id: id.into(), display_name: name.into(), created_at: at.into(), efforts: None };
         // Anthropic's list as it was on 22 Dec 2026, plus a made-up future family and a dated id.
         let list = vec![
             m("claude-sonnet-5-6", "Claude Sonnet 5.6", "2026-12-21T00:00:00Z"), m("claude-opus-5-6", "Claude Opus 5.6", "2026-12-21T00:00:00Z"),

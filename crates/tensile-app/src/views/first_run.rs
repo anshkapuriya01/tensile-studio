@@ -10,7 +10,7 @@ use tensile_core::permissions::ControlPolicy;
 use tensile_core::{AgentKind, PermissionMode};
 
 fn block(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
-    w::eyebrow(ui, title);
+    w::label(ui, title);
     egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -35,7 +35,6 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                 w::logomark(ui, 50.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    w::eyebrow_c(ui, "Welcome to Tensile Studio", ACCENT);
                     w::text(ui, "Set up your agents", t::display(24.0), TEXT);
                 });
             });

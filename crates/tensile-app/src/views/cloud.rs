@@ -18,23 +18,22 @@ fn when(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local).format("%-d %b %Y").to_string()).unwrap_or_default()
 }
 
-/// The "Cloud connect" section (sidebar, ⌘6): the whole of Tensile Cloud on one page.
+/// The "Cloud connect" section (sidebar, ⌘7): the whole of Tensile Cloud on one page.
 pub fn show(ui: &mut Ui, s: &mut State) {
     let (line, kind) = cloud::status_line(s);
-    crate::views::page_header(ui, "Tensile Cloud", "Cloud connect", Some(&line), |ui| {
-        let (dot, dot_resp) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+    crate::views::page_header(ui, "Cloud connect", Some(&line), |ui| {
+        let (dot, dot_resp) = ui.allocate_exact_size(vec2(12.0, 26.0), Sense::hover());
         ui.painter().circle_filled(dot.center(), 4.0, kind_color(kind));
         dot_resp.on_hover_text(line.clone());
         if w::icon(ui, "⟳", 26.0, false).on_hover_text("Check the plan and connection again").clicked() { s.cloud_refresh(); }
     });
-    w::hairline(ui);
     egui::ScrollArea::vertical().id_salt("cloud-page").auto_shrink([false, false]).show(ui, |ui| {
         w::centered(ui, 820.0, 28.0, |ui| {
             ui.add_space(18.0);
             ui.spacing_mut().item_spacing.y = 14.0;
-            w::eyebrow(ui, "This Mac");
+            w::label(ui, "This Mac");
             w::card(ui, 18, |ui| { ui.spacing_mut().item_spacing.y = 12.0; section(ui, s); });
-            w::eyebrow(ui, "What you reach from a browser or your phone");
+            w::label(ui, "What you reach from a browser or your phone");
             w::card(ui, 18, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (glyph, title, body) in [
@@ -56,7 +55,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
                     });
                 }
             });
-            w::eyebrow(ui, "Who can reach it");
+            w::label(ui, "Who can reach it");
             w::card(ui, 18, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 w::wrap(ui, "Only the GitHub account this Mac is linked to. Each browser and phone signs in to that same \
@@ -94,7 +93,7 @@ pub fn section(ui: &mut Ui, s: &mut State) {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     w::thinking_orb(ui, 14.0, w::OrbState::Searching, Some(WARM));
-                    w::text(ui, format!("Waiting for approval · expires in {}:{:02}", left / 60, left % 60), t::mono(10.0), TEXT3);
+                    w::text(ui, format!("Waiting for approval, expires in {}:{:02}", left / 60, left % 60), t::mono(10.0), TEXT3);
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -127,13 +126,13 @@ pub fn section(ui: &mut Ui, s: &mut State) {
         },
         Some(m) if m.plan.active && m.plan.is_app_store() => match m.plan.renews_at {
             Some(r) if m.plan.status == "cancelled" => format!("Active through the App Store until {} (auto-renew off). Manage it on your iPhone.", when(r)),
-            Some(r) => format!("Active through the App Store · renews {}. Manage it on your iPhone.", when(r)),
+            Some(r) => format!("Active through the App Store, renews {}. Manage it on your iPhone.", when(r)),
             None => "Active through the App Store. Manage it on your iPhone.".into(),
         },
-        Some(m) if m.plan.active => match m.plan.renews_at { Some(r) if m.plan.status == "cancelled" => format!("Active until {} (cancelled).", when(r)), Some(r) => format!("Active · renews {}.", when(r)), None => "Active.".into() },
+        Some(m) if m.plan.active => match m.plan.renews_at { Some(r) if m.plan.status == "cancelled" => format!("Active until {} (cancelled).", when(r)), Some(r) => format!("Active, renews {}.", when(r)), None => "Active.".into() },
         Some(m) => match m.plan.status.as_str() { "on_hold" => "On hold: the last payment didn't go through.".into(), "expired" | "cancelled" => "Ended.".into(), "failed" => "The payment failed.".into(), _ => "Not subscribed.".into() },
     };
-    row(ui, "Tensile Cloud plan · $5/month", &plan_help, |ui| {
+    row(ui, "Tensile Cloud plan, $5/month", &plan_help, |ui| {
         let active = s.cloud.plan_active();
         if active {
             if me.as_ref().is_some_and(|m| m.plan.web_billing_manageable()) && w::quiet_small(ui, "Manage billing", TEXT, true).clicked() { s.cloud_manage_billing(); }
@@ -168,11 +167,10 @@ pub fn confirm_sheet(ctx: &egui::Context, s: &mut State) {
     let Some(user) = s.cloud.confirm.clone() else { return };
     let mut choice = None;
     let _ = egui::Modal::new(Id::new("cloud-confirm")).backdrop_color(Color32::from_black_alpha(200))
-        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(24))
-            .stroke(Stroke::new(1.0_f32, TEXT.gamma_multiply(0.09)))).show(ctx, |ui| {
+        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(24))).show(ctx, |ui| {
         ui.set_width(470.0);
         ui.spacing_mut().item_spacing.y = 8.0;
-        w::eyebrow(ui, "Tensile Cloud");
+        w::label(ui, "Tensile Cloud");
         w::wrap(ui, tc::cloud::confirm_question(&user), t::display(20.0), TEXT);
         w::wrap(ui, "Only continue if this is your own GitHub account.", t::ui_m(12.5), AMBER);
         w::wrap(ui, "A browser approved this Mac's link code for that account. If it wasn't you, choose Deny: nothing on this Mac \
@@ -354,8 +352,7 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
     let test_mode = s.cloud.me.as_ref().is_some_and(|m| m.plan.mode == "test_mode");
     let mut close = false;
     let resp = egui::Modal::new(Id::new("cloud-billing")).backdrop_color(Color32::from_black_alpha(225))
-        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(0))
-            .stroke(Stroke::new(1.0_f32, TEXT.gamma_multiply(0.09)))).show(ctx, |ui| {
+        .frame(egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(0))).show(ctx, |ui| {
         ui.set_width(600.0);
         let (scene, _) = ui.allocate_exact_size(vec2(600.0, 176.0), Sense::hover());
         let p = ui.painter_at(scene);
@@ -399,7 +396,7 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
                     }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if w::primary(ui, "Subscribe · $5/month", true).clicked() { s.cloud_subscribe(); }
+                        if w::primary(ui, "Subscribe, $5/month", true).clicked() { s.cloud_subscribe(); }
                         if w::quiet(ui, "Not now", TEXT3, true).clicked() { close = true; }
                     });
                     w::wrap(ui, "Checkout opens in your browser (Dodo Payments). This sheet updates by itself when the payment goes through.", t::ui(10.5), TEXT3);

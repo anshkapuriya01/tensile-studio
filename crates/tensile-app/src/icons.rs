@@ -11,7 +11,7 @@ pub enum Ic {
     Play, Stop, Close, Popout, Copy, Trash, Plus, Minus, Clone, Terminal, Package, Folder, Branch, Compact,
     Search, ChevronDown, Check, Phone, Home, Sliders, Globe, Image, Mic,
     External, Key, BookOpen, Info, Download, Music, Film, FileText, Pause, Volume, VolumeX, Chart, Shield, Bot, Bulb,
-    Expand, ChevronLeft, ChevronRight,
+    Expand, ChevronLeft, ChevronRight, Plug,
 }
 
 /// The old text glyph for an icon button, if it has a drawn icon.
@@ -23,6 +23,7 @@ pub fn from_glyph(g: &str) -> Option<Ic> {
         "≋" => Ic::Runs,
         "▤" => Ic::Library,
         "◎" => Ic::Cloud,
+        "⧉" => Ic::Plug,
         "⚙" => Ic::Gear,
         "⟳" | "↻" => Ic::Refresh,
         "?" => Ic::Help,
@@ -50,8 +51,7 @@ pub fn from_glyph(g: &str) -> Option<Ic> {
     })
 }
 
-/// How an icon is drawn: rotated (radians, about its centre) and squashed or stretched (`sx`, `sy`) for the
-/// springy hover wiggle and press jelly.
+/// How an icon is drawn: rotated (radians, about its centre) and scaled.
 #[derive(Clone, Copy, Debug)]
 pub struct Xf { pub rot: f32, pub sx: f32, pub sy: f32 }
 impl Xf { pub const NONE: Xf = Xf { rot: 0.0, sx: 1.0, sy: 1.0 }; }
@@ -278,37 +278,35 @@ pub fn paint_xf(p: &Painter, rect: Rect, ic: Ic, color: Color32, xf: Xf) {
             line(&[(16.24, 12.74), (15.0, 14.5), (15.0, 15.5)]); line(&[(7.76, 12.74), (9.0, 14.5), (9.0, 15.5)]);
             seg((9.0, 18.5), (15.0, 18.5)); seg((10.0, 21.5), (14.0, 21.5));
         }
+        Ic::Plug => {
+            seg((9.0, 2.0), (9.0, 8.0)); seg((15.0, 2.0), (15.0, 8.0)); seg((12.0, 17.0), (12.0, 22.0));
+            line(&[(6.0, 13.0), (6.0, 8.0), (18.0, 8.0), (18.0, 13.0)]); arc((14.0, 13.0), 4.0, 0.0, PI * 0.5); arc((10.0, 13.0), 4.0, PI * 0.5, PI); seg((10.0, 17.0), (14.0, 17.0));
+        }
         Ic::Expand => { line(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]); line(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]); seg((21.0, 3.0), (14.0, 10.0)); seg((3.0, 21.0), (10.0, 14.0)); }
         Ic::ChevronLeft => { line(&[(15.0, 18.0), (9.0, 12.0), (15.0, 6.0)]); }
         Ic::ChevronRight => { line(&[(9.0, 18.0), (15.0, 12.0), (9.0, 6.0)]); }
     }
 }
 
-/// Square icon button (the drawn icon), filled when active: the same look as `widgets::icon`. The tile pops in on
-/// hover, the icon wiggles when the pointer arrives and squashes like jelly when pressed.
+/// Square icon button (the drawn icon), filled when active: the same look as `widgets::icon`. The tile fades in
+/// on hover and the button gives a little when pressed.
 pub fn button(ui: &mut Ui, ic: Ic, size: f32, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
         let hover = resp.hovered();
         let ctx = ui.ctx().clone();
-        let fill = crate::anim::spring(&ctx, resp.id.with("fill"), if hover || active { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
-        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, hover, resp.is_pointer_button_down_on(), true);
-        if resp.clicked() { crate::anim::squish(&ctx, resp.id, -5.0); }
-        let rot = crate::anim::wiggle(&ctx, resp.id, hover, resp.clicked());
-        if fill > 0.01 {
-            let bg = if active { LIFT } else { RAISED2 };
-            let r = Rect::from_center_size(rect.center(), rect.size() * (0.55 + 0.45 * fill.clamp(0.0, 1.15)));
-            ui.painter().rect_filled(r, soft(r.height(), 26.0), bg);
-        }
+        let fill = crate::anim::spring(&ctx, resp.id.with("fill"), if hover || active { 1.0 } else { 0.0 }, crate::anim::SMOOTH);
+        let k = crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on());
+        if fill > 0.01 { ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size() * k), soft(size, 26.0), alpha(if active { LIFT } else { RAISED2 }, fill)); }
         let fg = if active || hover { TEXT } else { TEXT3 };
-        paint_xf(ui.painter(), Rect::from_center_size(rect.center(), vec2(size * 0.5, size * 0.5)), ic, fg, Xf { rot, sx, sy });
+        paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(size, size) * 0.5 * k), ic, fg);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
 
 /// An icon with a word next to it ("Copy", "Open"): for actions whose icon alone could be misread.
-/// `done` swaps the icon for a check that pops in (e.g. "Copied").
+/// `done` swaps the icon for a check (e.g. "Copied").
 pub fn labeled(ui: &mut Ui, ic: Ic, label: &str, done: Option<&str>) -> Response {
     let text = done.unwrap_or(label);
     let g = crate::widgets::galley(ui, text, t::ui_m(11.0), TEXT, 0.0);
@@ -317,10 +315,7 @@ pub fn labeled(ui: &mut Ui, ic: Ic, label: &str, done: Option<&str>) -> Response
     if ui.is_rect_visible(rect) {
         let ctx = ui.ctx().clone();
         let hover = resp.hovered();
-        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, hover, resp.is_pointer_button_down_on(), true);
-        if resp.clicked() { crate::anim::squish(&ctx, resp.id, -5.0); }
-        let rot = crate::anim::wiggle(&ctx, resp.id, hover, resp.clicked());
-        let r = Rect::from_center_size(rect.center(), vec2(rect.width() * sx, rect.height() * sy));
+        let r = Rect::from_center_size(rect.center(), rect.size() * crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on()));
         ui.painter().rect_filled(r, soft(r.height(), 26.0), if hover { LIFT } else { RAISED2 });
         let ix = r.left() + 15.0;
         if done.is_some() {
@@ -328,7 +323,7 @@ pub fn labeled(ui: &mut Ui, ic: Ic, label: &str, done: Option<&str>) -> Response
             paint_xf(ui.painter(), Rect::from_center_size(pos2(ix, r.center().y), vec2(13.0, 13.0)), Ic::Check, MINT, Xf { rot: 0.0, sx: k, sy: k });
         } else {
             let _ = crate::anim::pop(&ctx, resp.id.with("done"), false);
-            paint_xf(ui.painter(), Rect::from_center_size(pos2(ix, r.center().y), vec2(13.0, 13.0)), ic, if hover { TEXT } else { TEXT2 }, Xf { rot, sx: 1.0, sy: 1.0 });
+            at(ui.painter(), pos2(ix, r.center().y), 13.0, ic, if hover { TEXT } else { TEXT2 });
         }
         ui.painter().galley_with_override_text_color(pos2(r.left() + 27.0, r.center().y - g.size().y / 2.0), g, if done.is_some() { MINT } else if hover { TEXT } else { TEXT2 });
     }
@@ -347,11 +342,11 @@ pub fn glyph(ui: &mut Ui, ic: Ic, size: f32, color: Color32) -> Response {
 pub fn at(p: &Painter, c: Pos2, size: f32, ic: Ic, color: Color32) { paint(p, Rect::from_center_size(c, vec2(size, size)), ic, color); }
 
 #[allow(dead_code)]
-pub const ALL: [Ic; 55] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
+pub const ALL: [Ic; 56] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
     Ic::PanelBottom, Ic::Paperclip, Ic::At, Ic::Play, Ic::Stop, Ic::Close, Ic::Popout, Ic::Copy, Ic::Trash, Ic::Plus, Ic::Minus, Ic::Clone, Ic::Terminal,
     Ic::Package, Ic::Folder, Ic::Branch, Ic::Compact, Ic::Search, Ic::ChevronDown, Ic::Check, Ic::Phone, Ic::Home,
     Ic::Sliders, Ic::Globe, Ic::Image, Ic::Mic, Ic::External, Ic::Key, Ic::BookOpen, Ic::Info, Ic::Download, Ic::Music, Ic::Film, Ic::FileText,
-    Ic::Pause, Ic::Volume, Ic::VolumeX, Ic::Chart, Ic::Shield, Ic::Bot, Ic::Bulb, Ic::Expand, Ic::ChevronLeft, Ic::ChevronRight];
+    Ic::Pause, Ic::Volume, Ic::VolumeX, Ic::Chart, Ic::Shield, Ic::Bot, Ic::Bulb, Ic::Expand, Ic::ChevronLeft, Ic::ChevronRight, Ic::Plug];
 
 /// Snapshot helper: every icon on a grid, to check them by eye.
 #[allow(dead_code)]

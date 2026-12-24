@@ -27,7 +27,7 @@ fn tooltip(q: &CliQuota) -> String {
     lines.join("\n")
 }
 
-/// One window: name, percent, reset time, and the bar (it grows to its value with a spring). `cli` disambiguates the
+/// One window: name, percent, reset time, and the bar (it grows to its value). `cli` disambiguates the
 /// spring id: two different CLIs can both report a window called "Weekly", and sharing one spring between them
 /// would make it chase both percentages forever, repainting at full speed even once nothing is really changing.
 pub fn bar(ui: &mut Ui, cli: &str, win: &QuotaWindow, height: f32, show_reset: bool) {
@@ -40,10 +40,8 @@ pub fn bar(ui: &mut Ui, cli: &str, win: &QuotaWindow, height: f32, show_reset: b
     let pr = p.text(pos2(rect.right(), rect.top() + 5.0), Align2::RIGHT_CENTER, format!("{:.0}%", pct), t::mono_m(8.5), color);
     if show_reset { if let Some(r) = win.resets_at { p.text(pos2(pr.left() - 8.0, rect.top() + 5.0), Align2::RIGHT_CENTER, reset_label(r), t::mono(8.0), TEXT4); } }
     let track = egui::Rect::from_min_size(pos2(rect.left(), rect.bottom() - height), vec2(width, height));
-    p.rect_filled(track, CornerRadius::same((height / 2.0) as u8), RAISED2);
-    let grown = crate::anim::spring_from(ui.ctx(), ui.id().with(("quota-bar", cli, &win.name)), 0.0, pct as f32 / 100.0, crate::anim::BOUNCY);
-    let fill = egui::Rect::from_min_size(track.min, vec2((width * grown.clamp(0.0, 1.03)).max(2.0), height));
-    ui.painter().rect_filled(fill, CornerRadius::same((height / 2.0) as u8), color);
+    let grown = crate::anim::spring_from(ui.ctx(), ui.id().with(("quota-bar", cli, &win.name)), 0.0, pct as f32 / 100.0, crate::anim::SMOOTH);
+    crate::shapes::gauge(ui.painter(), track, grown, if pct >= 70.0 { color } else { WARM });
 }
 
 /// The installed agent CLIs (one per provider), in picker order.
@@ -64,7 +62,7 @@ pub fn sidebar_limits(ui: &mut Ui, s: &mut State) {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 7.0;
         ui.horizontal(|ui| {
-            w::eyebrow(ui, "Usage limits");
+            w::label(ui, "Usage limits");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if s.quotas_loading { w::thinking_orb(ui, 14.0, w::OrbState::Searching, Some(TEXT2)).on_hover_text("Asking the CLIs…"); }
                 else if crate::icons::button(ui, crate::icons::Ic::Refresh, 22.0, false).on_hover_text("Ask the CLIs for their limits now").clicked() { s.refresh_quotas_live(); }
@@ -75,8 +73,10 @@ pub fn sidebar_limits(ui: &mut Ui, s: &mut State) {
             });
         });
         if clis.is_empty() { w::wrap(ui, if s.discovering { "Looking for agent CLIs…" } else { "No agent CLIs installed." }, t::ui(10.5), TEXT4); return; }
+        let mut silent = vec![];
         for (id, family) in clis {
             let q = s.quotas.iter().find(|q| q.id == id).cloned();
+            if q.as_ref().is_none_or(|q| q.windows.is_empty() && q.status.is_none()) { silent.push(short_family(&family)); continue; }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
@@ -87,17 +87,16 @@ pub fn sidebar_limits(ui: &mut Ui, s: &mut State) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, "limit reached", t::mono_m(8.5), EMBER); });
                 }
             });
-            match q {
-                Some(q) if !q.windows.is_empty() => {
-                    for win in &q.windows { bar(ui, &id, win, 4.0, true); }
-                    if (chrono::Utc::now() - q.updated_at).num_minutes() > 30 {
-                        w::text(ui, format!("as of {}", bridge::fmt_relative(q.updated_at)), t::mono(8.0), TEXT4);
-                    }
+            if let Some(q) = q {
+                for win in &q.windows { bar(ui, &id, win, 4.0, true); }
+                if (chrono::Utc::now() - q.updated_at).num_minutes() > 30 {
+                    w::text(ui, format!("as of {}", bridge::fmt_relative(q.updated_at)), t::mono(8.0), TEXT4);
                 }
-                _ => { w::text(ui, if s.quotas_loading { "asking…" } else { "no plan limits reported" }, t::mono(8.5), TEXT4); }
             }
             ui.add_space(2.0);
         }
+        // One line for all that report nothing, once they have been asked.
+        if !silent.is_empty() && !s.quotas_loading { w::wrap(ui, format!("No limits from {}.", silent.join(", ")), t::ui(10.5), TEXT4); }
     });
 }
 

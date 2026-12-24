@@ -5,7 +5,7 @@ use crate::state::{Section, State, ThreadInfo};
 use crate::theme::{self as t, *};
 use crate::icons::{self, Ic};
 use crate::widgets as w;
-use eframe::egui::{self, pos2, vec2, Align2, CornerRadius, Rect, Sense, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, CornerRadius, Id, Rect, Sense, Ui};
 use tensile_core::RunStatus;
 
 pub fn show(ui: &mut Ui, s: &mut State) {
@@ -24,9 +24,15 @@ pub fn show(ui: &mut Ui, s: &mut State) {
 
     egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 }).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
+        // Drawn first so it lies under the labels, placed once the rows know which is active.
+        let mark = ui.painter().add(egui::Shape::Noop);
+        ui.data_mut(|d| d.insert_temp(Id::new("nav-active"), Rect::NOTHING));
+        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 7.0 * ROW + 6.0));
+        let lens = Dock::over(ui, s, Id::new("nav-lens"), area);
         let active = s.section == Section::Home && s.selected_thread.is_none();
-        if row(ui, Ic::Pen, "New chat", active, false, Some("⌘T"), None).clicked() { s.new_chat(); }
-        for sec in [Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Cloud] { nav_row(ui, s, sec); }
+        if row(ui, &lens, Ic::Pen, "New chat", active, false, Some("⌘T"), None).clicked() { s.new_chat(); }
+        for sec in [Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud] { nav_row(ui, s, &lens, sec); }
+        nav_mark(ui, mark, &lens);
     });
 
     egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 10, top: 10, bottom: 4 }).show(ui, |ui| {
@@ -76,7 +82,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for p in recents {
                         let name = std::path::Path::new(&p).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(p.clone());
-                        if row(ui, Ic::Folder, &name, false, false, None, None).on_hover_text(bridge::tilde(&p)).clicked() { let p: std::path::PathBuf = p.into(); s.later(move |s| s.open_workspace(p)); }
+                        if row(ui, &Dock::OFF, Ic::Folder, &name, false, false, None, None).on_hover_text(bridge::tilde(&p)).clicked() { let p: std::path::PathBuf = p.into(); s.later(move |s| s.open_workspace(p)); }
                     }
                 }
             });
@@ -93,20 +99,44 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     }
 }
 
-/// A sidebar row: icon, label, then an optional shortcut or count on the right. The active row gets a left accent
-/// bar in the brand colour, not just a lighter fill — the fills alone (RAISED vs RAISED2, only ~5% apart) are easy
-/// to miss as "which section am I in", especially at a glance; the accent bar answers that instantly.
-fn row(ui: &mut Ui, ic: Ic, label: &str, active: bool, disabled: bool, shortcut: Option<&str>, badge: Option<String>) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    let p = ui.painter();
-    if active { p.rect_filled(rect, CornerRadius::same(8), RAISED2); } else if resp.hovered() && !disabled { p.rect_filled(rect, CornerRadius::same(8), RAISED); }
-    if active {
-        let bar = Rect::from_min_max(pos2(rect.left(), rect.center().y - 7.0), pos2(rect.left() + 3.0, rect.center().y + 7.0));
-        p.rect_filled(bar, CornerRadius { nw: 0, ne: 2, sw: 0, se: 2 }, WARM);
+/// Height of a sidebar row.
+const ROW: f32 = 30.0;
+
+/// Dock magnification for a column of rows: the ones near the pointer grow, the rest make room. Rows keep their
+/// places for clicks; only where they are drawn changes.
+pub struct Dock { lens: crate::shapes::Lens, lo: f32, hi: f32 }
+impl Dock {
+    pub const OFF: Dock = Dock { lens: crate::shapes::Lens { at: egui::Pos2::ZERO, power: 0.0 }, lo: 0.0, hi: 0.0 };
+    pub fn over(ui: &Ui, s: &State, id: Id, area: Rect) -> Dock {
+        let power = if s.settings.magnify { s.settings.magnify_percent as f32 / 100.0 } else { 0.0 };
+        Dock { lens: crate::shapes::lens(ui, id, area, power), lo: area.top(), hi: area.bottom() }
     }
+    /// Where a row is drawn, and how much larger its icon is.
+    pub fn place(&self, r: Rect) -> (Rect, f32) {
+        if self.lens.power < 0.002 { return (r, 1.0); }
+        let y = |u| crate::shapes::dock(u, self.lens.at.y, self.lens.power, 88.0, self.lo, self.hi, 8.0);
+        let to = Rect::from_min_max(pos2(r.left(), y(r.top())), pos2(r.right(), y(r.bottom())));
+        (to, (to.height() / r.height()).max(1.0))
+    }
+}
+
+/// The highlight behind the active section; it slides from row to row.
+fn nav_mark(ui: &Ui, at: egui::layers::ShapeIdx, lens: &Dock) {
+    let Some(r) = ui.data(|d| d.get_temp::<Rect>(Id::new("nav-active"))).filter(|r| r.is_positive()) else { return };
+    let y = lens.lo + crate::anim::spring(ui.ctx(), Id::new("nav-mark"), r.top() - lens.lo, crate::anim::SMOOTH);
+    ui.painter().set(at, egui::Shape::rect_filled(lens.place(Rect::from_min_size(pos2(r.left(), y), r.size())).0, CornerRadius::same(10), RAISED2));
+}
+
+/// A sidebar row: icon, label, then an optional shortcut or count on the right.
+fn row(ui: &mut Ui, lens: &Dock, ic: Ic, label: &str, active: bool, disabled: bool, shortcut: Option<&str>, badge: Option<String>) -> egui::Response {
+    let (own, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    if active { ui.data_mut(|d| d.insert_temp(Id::new("nav-active"), own)); }
+    let (rect, k) = lens.place(own);
+    let p = ui.painter();
+    if resp.hovered() && !disabled && !active { p.rect_filled(rect, CornerRadius::same(10), RAISED); }
     let fg = if disabled { TEXT4 } else if active { TEXT } else { TEXT2 };
-    icons::at(p, pos2(rect.left() + 16.0, rect.center().y), 15.0, ic, if disabled { TEXT4 } else if active { WARM } else { TEXT3 });
-    p.text(pos2(rect.left() + 33.0, rect.center().y), Align2::LEFT_CENTER, label, if active { t::ui_m(12.5) } else { t::ui(12.5) }, fg);
+    icons::at(p, pos2(rect.left() + 16.0 + 7.0 * (k - 1.0), rect.center().y), 15.0 * k, ic, fg);
+    w::scaled_text(p, pos2(rect.left() + 33.0 + 15.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.5) } else { t::ui(12.5) }, fg, 1.0 + 0.7 * (k - 1.0));
     if let Some(b) = badge { p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, b, t::mono_m(9.0), TEXT3); }
     else if let Some(k) = shortcut { if resp.hovered() || active { p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, k, t::mono(9.5), TEXT4); } }
     if resp.hovered() && !disabled { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -159,13 +189,13 @@ fn cloud_row(ui: &mut Ui, s: &mut State) {
     }
 }
 
-fn nav_row(ui: &mut Ui, s: &mut State, sec: Section) {
+fn nav_row(ui: &mut Ui, s: &mut State, lens: &Dock, sec: Section) {
     let active = s.section == sec;
     let disabled = sec.needs_project() && s.workspace.is_none();
     let badge = match sec { Section::Changes => s.git_status.as_ref().map(|g| g.files.len()).unwrap_or(0), Section::Runs => s.live_runs(), _ => 0 };
-    let ic = match sec { Section::Changes => Ic::Diff, Section::Pulls => Ic::PullRequest, Section::Runs => Ic::Runs, Section::Library => Ic::Library, Section::Cloud => Ic::Phone, Section::Settings => Ic::Gear, Section::Home => Ic::Home };
+    let ic = match sec { Section::Changes => Ic::Diff, Section::Pulls => Ic::PullRequest, Section::Runs => Ic::Runs, Section::Library => Ic::Library, Section::Connectors => Ic::Plug, Section::Cloud => Ic::Phone, Section::Settings => Ic::Gear, Section::Home => Ic::Home };
     let b = (badge > 0).then(|| if badge > 99 { "99+".to_string() } else { badge.to_string() });
-    let resp = row(ui, ic, sec.title(), active, disabled, Some(sec.shortcut()), b);
+    let resp = row(ui, lens, ic, sec.title(), active, disabled, Some(sec.shortcut()), b);
     if resp.on_hover_text(format!("{}  {}", sec.title(), sec.shortcut())).clicked() && !disabled {
         if sec == Section::Cloud && s.section != Section::Cloud { s.cloud_refresh(); }
         s.section = sec;
@@ -210,7 +240,7 @@ fn account_row(ui: &mut Ui, s: &mut State) {
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let hover = match &account {
-        Some(acc) => format!("Signed in to Tensile Cloud as @{} · this Mac is \u{201c}{}\u{201d}", acc.user.login, acc.host.name),
+        Some(acc) => format!("Signed in to Tensile Cloud as @{}, this Mac is \u{201c}{}\u{201d}", acc.user.login, acc.host.name),
         None => "Sign in with GitHub on the website and link this Mac".to_string(),
     };
     if resp.on_hover_text(hover).clicked() {
@@ -245,7 +275,7 @@ fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let status = if th.live { "Working" } else if th.pending.is_some() { "Needs your input" } else { match last.status { RunStatus::Succeeded => "Done", RunStatus::Failed => "Failed", RunStatus::Cancelled => "Stopped", st => st.title() } };
-    let resp = resp.on_hover_text(format!("{}\n{} · {} · {}", root.title, bridge::model_label(&last), status, bridge::fmt_relative(last.started_at)));
+    let resp = resp.on_hover_text(format!("{}\n{}, {}, {}", root.title, bridge::model_label(&last), status, bridge::fmt_relative(last.started_at)));
     if resp.clicked() { s.section = Section::Home; s.selected_thread = Some(th.id.clone()); s.correction = None; }
     let id = th.id.clone();
     let last_id = last.id.clone();

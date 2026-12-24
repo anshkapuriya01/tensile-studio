@@ -3,6 +3,8 @@
 pub mod changes;
 pub mod cloud;
 pub mod composer;
+pub mod connectors;
+pub mod dock;
 pub mod explorer;
 pub mod first_run;
 pub mod guide;
@@ -25,21 +27,24 @@ use crate::state::State;
 use crate::theme::{self as t, *};
 use crate::widgets::{self as w};
 use eframe::egui::{self, vec2, Color32, CornerRadius, Id, RichText, Sense, Ui};
+use tensile_core::exec::effort;
 use tensile_core::{AgentDescriptor, AgentKind};
 
-/// Section header used by every main view (PageHeader in App.swift).
-pub fn page_header(ui: &mut Ui, eyebrow: &str, title: &str, subtitle: Option<&str>, trailing: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 30, bottom: 18 }).show(ui, |ui| {
+/// Section header used by every main view.
+pub fn page_header(ui: &mut Ui, title: &str, subtitle: Option<&str>, trailing: impl FnOnce(&mut Ui)) {
+    egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 34, bottom: 14 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                if !eyebrow.is_empty() { w::eyebrow(ui, eyebrow); }
-                w::text(ui, title, t::display(26.0), TEXT);
-                if let Some(s) = subtitle { w::text(ui, s, t::ui(13.0), TEXT2); }
+                w::text(ui, title, t::display(32.0), TEXT);
+                if let Some(s) = subtitle { w::text(ui, s, t::ui(12.0), TEXT3); }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| trailing(ui));
         });
     });
+    w::hairline(ui);
+    // The page starts on the line itself, so column dividers meet it.
+    ui.add_space(-ui.spacing().item_spacing.y);
 }
 
 /// Agent picker (T3 Code style): a capsule that opens a two-pane popup. The left rail lists providers (the agent
@@ -50,7 +55,8 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
     let label = sel.as_ref().map(|a| if a.model == "default" { a.family.clone() } else { a.model.clone() }).unwrap_or_else(|| prompt.to_string());
     let g = w::galley(ui, &label, t::ui_m(11.5), TEXT, 0.0);
     let glyph_w = if sel.is_some() { 22.0 } else { 0.0 };
-    let size = vec2((g.size().x + glyph_w + 32.0).min(280.0), 26.0);
+    // Leaves room for the effort control beside it.
+    let size = vec2((g.size().x + glyph_w + 32.0).min(280.0).min((ui.available_width() - 48.0).max(110.0)), 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter().with_clip_rect(rect);
     let open = egui::Popup::is_id_open(ui.ctx(), id);
@@ -156,8 +162,85 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
     picked
 }
 
+/// The effort choices for an agent: each level with the agent it switches to (Antigravity lists a model once per
+/// level), and which one is in use.
+fn effort_choices(s: &State, a: &AgentDescriptor) -> (Vec<(String, Option<String>)>, Option<usize>) {
+    if !a.efforts.is_empty() {
+        let now = s.settings.effort_for(a);
+        return (a.efforts.iter().map(|e| (e.clone(), None)).collect(), a.efforts.iter().position(|e| Some(e) == now.as_ref()));
+    }
+    let split = |m: &str| m.rsplit_once('-').filter(|(_, l)| effort::LEVELS.iter().any(|x| x.0 == *l)).map(|(b, l)| (b.to_string(), l.to_string()));
+    let Some((base, level)) = split(&a.model).filter(|_| a.backend == tensile_core::Backend::Antigravity) else { return (vec![], None) };
+    let mut all: Vec<(String, Option<String>)> = s.available_agents().filter(|x| x.backend == a.backend).filter_map(|x| split(&x.model).filter(|y| y.0 == base).map(|y| (y.1, Some(x.id.clone())))).collect();
+    all.sort_by_key(|x| effort::LEVELS.iter().position(|l| l.0 == x.0));
+    let now = all.iter().position(|x| x.0 == level);
+    (all, now)
+}
+
+/// How hard the chosen model thinks: a capsule beside the model, and a staircase of its levels to pick from. The
+/// choice is remembered per model. Returns the agent to switch to when a level is a model of its own. Nothing is
+/// drawn for a model without levels.
+pub fn effort_menu(ui: &mut Ui, s: &mut State, id: Id, agent: Option<&str>) -> Option<String> {
+    let a = s.agent(agent).cloned()?;
+    let (levels, now) = effort_choices(s, &a);
+    if levels.len() < 2 { return None; }
+    let n = levels.len();
+    let g = w::galley(ui, now.map_or("Effort", |i| effort::title(&levels[i].0)), t::ui_m(11.5), TEXT, 0.0);
+    let word = ui.available_width() > g.size().x + 50.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(if word { g.size().x + 42.0 } else { 37.0 }, 26.0), Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), id);
+    let p = ui.painter();
+    p.rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() || open { LIFT } else { RAISED2 });
+    // Four steps, lit in proportion to the level.
+    let lit = now.map_or(0, |i| ((i + 1) * 4).div_ceil(n));
+    for i in 0..4 {
+        let h = 4.0 + 2.5 * i as f32;
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left() + 10.0 + 4.5 * i as f32, rect.center().y + 6.0 - h), vec2(3.0, h)), 1.0, if i < lit { WARM } else { TEXT4 });
+    }
+    if word { p.galley(egui::pos2(rect.left() + 33.0, rect.center().y - g.size().y / 2.0), g, TEXT); }
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Reasoning effort"));
+    let resp = resp.on_hover_text(now.map_or("Reasoning effort: the model's default".to_string(), |i| format!("Reasoning effort: {}", effort::title(&levels[i].0))));
+    let mut to = None;
+    egui::Popup::from_toggle_button_response(&resp).id(id).width(280.0).gap(6.0)
+        .align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START])
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).frame(popup_frame().fill(RAISED2).inner_margin(egui::Margin::same(16))).show(|ui| {
+            ui.set_width(256.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let title = ui.allocate_exact_size(vec2(256.0, 24.0), Sense::hover()).0;
+            let (stairs, _) = ui.allocate_exact_size(vec2(256.0, 58.0), Sense::hover());
+            let col = stairs.width() / n as f32;
+            let cells: Vec<_> = (0..n).map(|i| {
+                let r = egui::Rect::from_min_size(stairs.min + vec2(col * i as f32, 0.0), vec2(col, stairs.height()));
+                let c = ui.interact(r, id.with(("step", i)), Sense::click());
+                c.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, now == Some(i), effort::title(&levels[i].0)));
+                (r, c)
+            }).collect();
+            let hot = cells.iter().position(|c| c.1.hovered() || c.1.has_focus());
+            let shown = hot.or(now);
+            for (i, (r, c)) in cells.iter().enumerate() {
+                let on = crate::anim::spring(ui.ctx(), c.id.with("on"), if shown.is_some_and(|s| i <= s) { 1.0 } else { 0.0 }, crate::anim::SMOOTH).clamp(0.0, 1.0);
+                let h = 12.0 + (r.height() - 12.0) * i as f32 / (n - 1) as f32;
+                ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + 2.0, r.bottom() - h), egui::pos2(r.right() - 2.0, r.bottom())), CornerRadius::same(4), mix(mix(LIFT, TEXT, 0.06), WARM, on));
+                if c.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                if c.clicked() {
+                    match &levels[i].1 { Some(x) => to = Some(x.clone()), None => { s.settings.efforts.insert(a.id.clone(), levels[i].0.clone()); } }
+                }
+            }
+            ui.painter().text(title.left_center(), egui::Align2::LEFT_CENTER, shown.map_or("Model default", |i| effort::title(&levels[i].0)), t::display(19.0), TEXT);
+            ui.horizontal(|ui| {
+                w::text(ui, "Faster", t::ui(11.0), TEXT3);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| w::text(ui, "Thinks longer", t::ui(11.0), TEXT3));
+            });
+            w::wrap(ui, "Higher levels think longer and use more tokens.", t::ui(11.0), TEXT3);
+            if now.is_some() && levels[0].1.is_none() && w::quiet_small(ui, "Use the model's default", TEXT, true).clicked() { s.settings.efforts.remove(&a.id); }
+        });
+    if to.is_some() { egui::Popup::close_id(ui.ctx(), id); }
+    to
+}
+
 /// Providers in picker order (agent CLIs, then local apps, then on-device), with how many models each offers.
-fn providers(s: &State) -> Vec<(String, usize)> {
+pub fn providers(s: &State) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = vec![];
     for kind in AgentKind::ALL {
         for a in s.available_agents().filter(|a| a.kind == kind) {
@@ -194,10 +277,9 @@ pub fn provider_initials(family: &str) -> String {
 fn rail_row(ui: &mut Ui, family: &str, count: usize, active: bool, dim: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let p = ui.painter();
-    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if active || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
-    if k > 0.01 { p.rect_filled(egui::Rect::from_min_size(rect.min, vec2(rect.width() * k.min(1.06), rect.height())), CornerRadius::same(8), if active { RAISED2 } else { RAISED }); }
-    let logo = crate::anim::jelly(ui.ctx(), resp.id.with("logo"), resp.hovered(), resp.is_pointer_button_down_on(), true);
-    provider_mark(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), vec2(18.0 * logo.0, 18.0 * logo.1)), family);
+    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if active || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::SMOOTH);
+    if k > 0.01 { p.rect_filled(rect, CornerRadius::same(8), alpha(if active { LIFT } else { RAISED2 }, k)); }
+    provider_mark(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), vec2(18.0, 18.0)), family);
     let fg = if dim { TEXT4 } else if active { TEXT } else { TEXT2 };
     let name = w::galley(ui, family, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 0.0);
     let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 30.0, rect.bottom()));
@@ -210,10 +292,9 @@ fn rail_row(ui: &mut Ui, family: &str, count: usize, active: bool, dim: bool) ->
 fn model_row(ui: &mut Ui, a: &AgentDescriptor, chosen: bool, show_family: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let p = ui.painter();
-    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if chosen || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
-    if k > 0.01 { p.rect_filled(egui::Rect::from_min_size(rect.min, vec2(rect.width() * k.min(1.04), rect.height())), CornerRadius::same(8), if chosen { RAISED2 } else { RAISED }); }
-    let nudge = crate::anim::spring(ui.ctx(), resp.id.with("nudge"), if resp.hovered() { 4.0 } else { 0.0 }, crate::anim::WOBBLE);
-    let mut x = rect.left() + 10.0 + nudge;
+    let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if chosen || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::SMOOTH);
+    if k > 0.01 { p.rect_filled(rect, CornerRadius::same(8), alpha(if chosen { LIFT } else { RAISED2 }, k)); }
+    let mut x = rect.left() + 10.0;
     if show_family { provider_mark(p, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)), &a.family); x += 24.0; }
     let title = if a.model == "default" { "Default model".to_string() } else { a.model.clone() };
     let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 28.0, rect.bottom()));
@@ -326,7 +407,7 @@ fn inline(ui: &mut Ui, s: &str) {
 }
 
 fn span_format(sp: &Span, link: bool) -> egui::TextFormat {
-    let (font, color, bg) = if sp.code { (t::mono(12.0), WARM, BASE) } else if sp.bold { (t::ui_b(13.0), TEXT, Color32::TRANSPARENT) } else { (t::ui(13.0), TEXT, Color32::TRANSPARENT) };
+    let (font, color, bg) = if sp.code { (t::mono(12.0), TEXT, RAISED2) } else if sp.bold { (t::ui_b(13.0), TEXT, Color32::TRANSPARENT) } else { (t::ui(13.0), TEXT, Color32::TRANSPARENT) };
     let color = if link { SKY } else { color };
     let underline = if link { egui::Stroke::new(1.0_f32, color) } else { egui::Stroke::NONE };
     egui::TextFormat { font_id: font, color, background: bg, underline, line_height: Some(20.0), ..Default::default() }

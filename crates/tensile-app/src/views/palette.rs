@@ -63,6 +63,7 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
     out.push(item("Browse skills", "Library", "◆", "Action", Act::Library(LibraryTab::Skills)));
     out.push(item("Install tools", "Library", "⬇", "Action", Act::Library(LibraryTab::Tools)));
     out.push(item("Models on this Mac", "Library", "▤", "Action", Act::Library(LibraryTab::Models)));
+    out.push(item("Add a connector", "Connectors", Section::Connectors.glyph(), "Action", Act::Go(Section::Connectors)));
     if let Some(g) = s.git_status.clone().filter(|g| g.is_repo) {
         out.push(item("Review and commit changes", format!("{} files", g.files.len()), "±", "Git", Act::Go(Section::Changes)));
         if g.remote_url.is_some() {
@@ -73,7 +74,7 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
         else { out.push(item("Publish to GitHub…", "", "↑", "Git", Act::Publish)); }
     }
     if s.workspace.is_some() { out.push(item("Close project", "", "✕", "Action", Act::CloseProject)); }
-    for sec in [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Settings] {
+    for sec in [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud, Section::Settings] {
         if sec.needs_project() && s.workspace.is_none() { continue; }
         out.push(item(format!("Go to {}", sec.title()), sec.shortcut(), sec.glyph(), "Section", Act::Go(sec)));
     }
@@ -89,7 +90,7 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
     }
     if with_query {
         for a in s.available_agents() {
-            out.push(item(format!("Use {}", a.short_name()), format!("{} · {}", a.kind.title(), a.family), "◉", "Agent", Act::Agent(a.id.clone())));
+            out.push(item(format!("Use {}", a.short_name()), format!("{}, {}", a.kind.title(), a.family), "◉", "Agent", Act::Agent(a.id.clone())));
         }
         for k in &s.skills {
             out.push(item(k.name.clone(), format!("@{}", k.folder), "◆", "Skill", Act::Skill(k.id())));
@@ -221,7 +222,7 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                         let mut left_edge = rect.right() - 12.0 - dg.size().x;
                         p.galley(pos2(left_edge, rect.center().y - dg.size().y / 2.0), dg, TEXT3);
                         if !q.is_empty() && it.group != "Action" {
-                            let tr = p.text(pos2(left_edge - 10.0, rect.center().y), Align2::RIGHT_CENTER, it.group.to_uppercase(), t::ui(8.5), LABEL);
+                            let tr = p.text(pos2(left_edge - 10.0, rect.center().y), Align2::RIGHT_CENTER, it.group, t::ui(10.0), TEXT3);
                             left_edge = tr.left();
                         }
                         let title_w = (left_edge - 14.0 - (rect.left() + 40.0)).max(60.0);

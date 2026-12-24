@@ -9,11 +9,11 @@ use eframe::egui::{self, pos2, vec2, Align2, Id, Sense, Ui};
 pub fn show(ui: &mut Ui, s: &mut State) {
     if s.workspace.is_none() { views::no_project(ui, s, "Changes"); return; }
     let Some(gs) = s.git_status.clone() else {
-        views::page_header(ui, "Source control", "Changes", Some("Reading git status…"), |ui| { w::spinner(ui, 14.0); });
+        views::page_header(ui, "Changes", Some("Reading git status…"), |ui| { w::spinner(ui, 14.0); });
         return;
     };
     if !gs.is_repo {
-        views::page_header(ui, "Source control", "Changes", Some("This folder is not a git repository yet."), |_| {});
+        views::page_header(ui, "Changes", Some("This folder is not a git repository yet."), |_| {});
         egui::Frame::new().inner_margin(egui::Margin::symmetric(28, 0)).show(ui, |ui| {
             w::wrap(ui, "Initialise git to review what agents change, commit their work and push it to GitHub.", t::ui(12.5), TEXT2);
             ui.add_space(12.0);
@@ -25,9 +25,9 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     if let Some(u) = &gs.upstream { sub.push_str(&format!(" → {u}")); }
     if gs.ahead > 0 { sub.push_str(&format!("  ↑{}", gs.ahead)); }
     if gs.behind > 0 { sub.push_str(&format!("  ↓{}", gs.behind)); }
-    if let Some(r) = &gs.remote_url { sub.push_str(&format!("  ·  {}", gs.github_slug().unwrap_or_else(|| r.clone()))); }
+    if let Some(r) = &gs.remote_url { sub.push_str(&format!(", {}", gs.github_slug().unwrap_or_else(|| r.clone()))); }
     let busy = s.git_busy.clone();
-    views::page_header(ui, "Source control", "Changes", Some(&sub), |ui| {
+    views::page_header(ui, "Changes", Some(&sub), |ui| {
         let can = busy.is_none();
         if w::quiet(ui, &format!("Push{}", if gs.ahead > 0 { format!(" ↑{}", gs.ahead) } else { String::new() }), TEXT, can && gs.remote_url.is_some()).clicked() { s.push(); }
         if w::quiet(ui, &format!("Pull{}", if gs.behind > 0 { format!(" ↓{}", gs.behind) } else { String::new() }), TEXT, can && gs.remote_url.is_some()).clicked() { s.pull(); }
@@ -40,14 +40,13 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let list_rect = egui::Rect::from_min_size(avail.min, vec2(list_w, avail.height()));
     let diff_rect = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(list_rect.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
-    ui.painter().rect_filled(egui::Rect::from_min_size(avail.min, vec2(avail.width(), 1.0)), 0.0, HAIRLINE);
 
     let mut l = ui.new_child(egui::UiBuilder::new().max_rect(list_rect.shrink2(vec2(0.0, 1.0))));
     egui::Frame::new().inner_margin(egui::Margin::same(12)).show(&mut l, |ui| {
         ui.set_width(ui.available_width());
         // Commit box
         let n_staged = gs.files.iter().filter(|f| f.staged).count();
-        w::eyebrow(ui, &format!("Commit · {}", if n_staged > 0 { format!("{n_staged} staged") } else { format!("all {} files", gs.files.len()) }));
+        w::label(ui, &format!("Commit, {}", if n_staged > 0 { format!("{n_staged} staged") } else { format!("all {} files", gs.files.len()) }));
         ui.add_space(4.0);
         egui::Frame::new().fill(BASE).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut s.commit_message).font(t::ui(12.0)).text_color(TEXT).frame(false).desired_rows(2).desired_width(f32::INFINITY)
@@ -61,7 +60,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            w::eyebrow(ui, &format!("Files · {}", gs.files.len()));
+            w::label(ui, &format!("Files, {}", gs.files.len()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !gs.files.is_empty() {
                     if n_staged > 0 { if w::link(ui, "Unstage all", t::ui(10.5), TEXT3).clicked() { s.stage_all(false); } }
@@ -91,9 +90,16 @@ pub fn show(ui: &mut Ui, s: &mut State) {
                 let name = f.path.rsplit('/').next().unwrap_or(&f.path);
                 let dir = f.path.strip_suffix(name).unwrap_or("").trim_end_matches('/');
                 let nr = p.text(pos2(rect.left() + 42.0, rect.center().y), Align2::LEFT_CENTER, name, t::ui(11.5), TEXT);
-                if !dir.is_empty() { p.text(pos2(nr.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, views::cut(dir, 34), t::mono(9.0), TEXT4); }
                 let stat = match (f.additions, f.deletions) { (Some(a), Some(d)) => format!("+{a} −{d}"), _ => String::new() };
-                p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, stat, t::mono(9.0), TEXT3);
+                let sr = p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, stat, t::mono(9.0), TEXT3);
+                // The folder takes what is left between the name and the counts.
+                let room = sr.left() - nr.right() - 14.0;
+                if !dir.is_empty() && room > 24.0 {
+                    let mut job = egui::text::LayoutJob::simple_singleline(dir.to_string(), t::mono(9.0), TEXT4);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                    let g = p.layout_job(job);
+                    p.galley(pos2(nr.right() + 6.0, rect.center().y - g.size().y / 2.0), g, TEXT4);
+                }
                 if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
                 if resp.clicked() {
                     if ui.input(|i| i.pointer.interact_pos()).is_some_and(|pt| bx.expand(5.0).contains(pt)) { s.toggle_stage(f); } else { s.select_change(Some(f.path.clone())); }
@@ -102,14 +108,14 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         });
         if !s.git_log.is_empty() {
             ui.add_space(10.0);
-            w::eyebrow(ui, "Recent commits");
+            w::label(ui, "Recent commits");
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt("changes-log").max_height(140.0).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for c in s.git_log.clone() {
                     ui.horizontal(|ui| {
                         w::text(ui, &c.short, t::mono(9.5), WARM);
-                        ui.allocate_ui(vec2(ui.available_width() - 70.0, 16.0), |ui| { w::trunc(ui, &c.subject, t::ui(11.0), TEXT2).on_hover_text(format!("{}\n{} · {}", c.subject, c.author, c.date)); });
+                        ui.allocate_ui(vec2(ui.available_width() - 70.0, 16.0), |ui| { w::trunc(ui, &c.subject, t::ui(11.0), TEXT2).on_hover_text(format!("{}\n{}, {}", c.subject, c.author, c.date)); });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::text(ui, views::cut(&c.date, 10), t::mono(8.5), TEXT4); });
                     });
                 }

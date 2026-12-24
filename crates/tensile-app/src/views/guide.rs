@@ -6,21 +6,23 @@ use crate::widgets as w;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Sense, Ui};
 use tensile_core::RunKind;
 
-const SECTIONS: [(Section, &str); 6] = [
-    (Section::Home, "Start here. Type a prompt and press Send: it goes to the agent exactly as you wrote it and opens a chat. Reply in the chat to correct or continue it. Several chats can run at once."),
+const SECTIONS: [(Section, &str); 7] = [
+    (Section::Home, "Start here. Type a prompt and press Send: it goes to the agent exactly as you wrote it and opens a chat. Reply in the chat to correct or continue it. Several chats can run at once. The map shows your project: blue files aren't committed yet, and a working agent's logo sits on the file it is using."),
     (Section::Changes, "Every file the agents changed, line by line. Tick files to stage them, write a message, commit, push and pull."),
     (Section::Pulls, "Pull requests on GitHub for this project: open one for your work, read its diff, review it, check it out or merge it."),
     (Section::Runs, "The full record of each agent run: prompt, output, thinking, tool calls, files, tokens, time and cost."),
     (Section::Library, "Skills grouped by job (frontend, backend, security, testing, production checks, bug fixing...), agent tools, models and usage limits."),
-    (Section::Settings, "Permissions, API keys, Browser and Computer control, memory, and where projects are saved."),
+    (Section::Connectors, "MCP servers that let agents use GitHub, Notion, Linear, a database or your own program. Add one, run its tools by hand, then ask for it in a chat. Grok Bot is set up here too."),
+    (Section::Settings, "Permissions, magnification, API keys, Browser and Computer control, memory, and where projects are saved."),
 ];
 
-const TERMS: [(&str, &str); 9] = [
+const TERMS: [(&str, &str); 10] = [
     ("Project", "A folder on your Mac. Agents read and write code there."),
     ("Chat", "One conversation with an agent: your message, its work, and every reply after it. The model name is shown on each."),
     ("@skills", "Agents load the skills a task needs on their own. Type @ to hand one over yourself (@anti-slop-web-design) or a whole category (@frontend, @bugfix)."),
     ("Needs input", "The agent stopped to ask instead of guessing. Answer in your own words next to the original request."),
     ("Agent / model", "Who does a task: a coding agent like Claude Code or Codex, a local model, or a cloud API."),
+    ("Effort", "How long a model thinks before it answers. Pick it beside the model; it is remembered for each model."),
     ("Run", "One agent working on one task. Everything it did is recorded."),
     ("Skill", "A written guide (SKILL.md) every agent can load. Agents write and improve skills as they learn."),
     ("Memory", "Short facts every agent sees in every chat. Agents add to it; edit it in Settings."),
@@ -30,7 +32,7 @@ const TERMS: [(&str, &str); 9] = [
 const SHORTCUTS: [(&str, &str); 9] = [
     ("⌘N", "New project"), ("⌘O", "Open a folder"), ("⇧⌘O", "Clone from GitHub"),
     ("⌘K", "Command palette: jump anywhere, search chats, skills and files"), ("↩", "Send a message (⇧↩ for a new line)"), ("⌘T", "New chat"),
-    ("⌘B", "Show or hide files"), ("⌘/", "This guide"), ("⌘1–5", "Home, Changes, Pull requests, Runs, Library"),
+    ("⌘B", "Show or hide files"), ("⌘/", "This guide"), ("⌘1–7", "Home, Changes, Pull requests, Runs, Library, Connectors, Cloud connect"),
 ];
 
 struct Step { title: &'static str, detail: &'static str, done: bool, action: &'static str, go: u8 }
@@ -59,7 +61,7 @@ fn getting_started(ui: &mut Ui, s: &mut State) {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 10.0;
         ui.horizontal(|ui| {
-            w::eyebrow(ui, &format!("Getting started, {done} of {}", list.len()));
+            w::label(ui, &format!("Getting started, {done} of {}", list.len()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if w::icon(ui, "✕", 24.0, false).on_hover_text("Hide this checklist").clicked() { ui.data_mut(|d| d.insert_persisted(hidden_id, true)); }
             });
@@ -127,7 +129,7 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 14.0;
                 getting_started(ui, s);
-                w::eyebrow(ui, "Where things are");
+                w::label(ui, "Where things are");
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (sec, text) in SECTIONS {
                     let resp = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
@@ -136,8 +138,8 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                             ui.spacing_mut().item_spacing.x = 14.0;
                             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                             ui.painter().rect_filled(r, soft(32.0, 12.0), LIFT);
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, sec.glyph(), t::ui(13.0), TEXT);
-                            ui.allocate_ui_with_layout(vec2(ui.available_width() - 24.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            if let Some(ic) = crate::icons::from_glyph(sec.glyph()) { crate::icons::at(ui.painter(), r.center(), 16.0, ic, TEXT); }
+                            ui.allocate_ui_with_layout(vec2(ui.available_width() - 28.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.spacing_mut().item_spacing.y = 3.0;
                                 ui.horizontal(|ui| { w::text(ui, sec.title(), t::ui_b(13.0), TEXT); w::text(ui, sec.shortcut(), t::mono(10.0), TEXT3); });
@@ -151,7 +153,7 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                     if resp.clicked() && !(sec.needs_project() && s.workspace.is_none()) { s.section = sec; close = true; }
                 }
                 ui.add_space(6.0);
-                w::eyebrow(ui, "Words you'll see");
+                w::label(ui, "Words you'll see");
                 for (k, v) in TERMS {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -161,7 +163,7 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                     });
                 }
                 ui.add_space(6.0);
-                w::eyebrow(ui, "Shortcuts");
+                w::label(ui, "Shortcuts");
                 ui.spacing_mut().item_spacing.y = 6.0;
                 for (k, v) in SHORTCUTS {
                     ui.horizontal(|ui| {

@@ -1,4 +1,4 @@
-//! Painted widgets matching Theme.swift: eyebrows, chips, primary/quiet/icon buttons, cards, glyphs, the working
+//! Painted widgets matching Theme.swift: labels, chips, primary/quiet/icon buttons, cards, glyphs, the working
 //! orb, metric tiles, segmented pickers, fields and switches.
 #![allow(dead_code)]
 use crate::theme::{self as t, *};
@@ -32,62 +32,56 @@ pub fn selectable(ui: &mut Ui, s: impl Into<String>, font: FontId, color: Color3
     ui.add(egui::Label::new(egui::RichText::new(s).font(font).color(color)).wrap().selectable(true))
 }
 
-/// Section label: uppercase, wide tracking, warm.
-pub fn eyebrow(ui: &mut Ui, s: &str) -> Response { eyebrow_c(ui, s, LABEL) }
-pub fn eyebrow_c(ui: &mut Ui, s: &str, color: Color32) -> Response {
-    let g = galley(ui, &s.to_uppercase(), t::ui(11.0), color, 1.4);
-    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
-    ui.painter().galley(rect.min, g, color);
-    resp
-}
+/// Section label.
+pub fn label(ui: &mut Ui, s: &str) -> Response { text(ui, s, t::ui_m(11.5), TEXT2) }
 
 pub fn chip(ui: &mut Ui, s: &str, color: Color32, filled: bool) -> Response {
     let fg = if filled { INK } else { color };
-    let g = galley(ui, &s.to_uppercase(), t::ui(9.5), fg, 0.8);
-    let size = g.size() + vec2(16.0, 4.0);
+    let g = galley(ui, s, t::ui(10.0), fg, 0.0);
+    let size = g.size() + vec2(14.0, 5.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if filled { color } else { mix(BASE, color, 0.13) });
     ui.painter().galley(rect.center() - g.size() / 2.0, g, fg);
     resp
 }
 
-fn button_core(ui: &mut Ui, label: &str, font: FontId, tracking: f32, pad: egui::Vec2, enabled: bool, paint: impl Fn(&Response) -> (Color32, Color32)) -> Response {
-    let g = galley(ui, label, font, Color32::WHITE, tracking);
+fn button_core(ui: &mut Ui, label: &str, font: FontId, pad: egui::Vec2, enabled: bool, paint: impl Fn(&Response) -> (Color32, Color32)) -> Response {
+    let g = galley(ui, label, font, Color32::WHITE, 0.0);
     let size = g.size() + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     if ui.is_rect_visible(rect) {
         let (bg, fg) = paint(&resp);
-        // Jelly: hover lifts the button, pressing squashes it flat and wide, letting go wobbles it back.
-        let ctx = ui.ctx().clone();
-        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, resp.hovered(), resp.is_pointer_button_down_on(), enabled);
-        if resp.clicked() { crate::anim::squish(&ctx, resp.id, -4.0); }
-        let r = Rect::from_center_size(rect.center(), vec2(rect.width() * sx, rect.height() * sy));
-        if bg != Color32::TRANSPARENT { ui.painter().rect_filled(r, soft(r.height(), 26.0), bg); }
-        // The label rides the squash a little (it can't scale), so it reads as part of the same body.
-        let lift = (sy - 1.0) * 2.0;
-        ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0 + vec2(0.0, -lift), g, fg);
+        if bg != Color32::TRANSPARENT {
+            let k = crate::anim::press(ui.ctx(), resp.id, enabled && resp.is_pointer_button_down_on());
+            ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size() * k), soft(rect.height(), 9.0), bg);
+        }
+        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, fg);
+        focus_ring(ui, &resp, rect);
     }
     if enabled && resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
 
-/// Inverted primary button: ink fill, dark text, uppercase.
+/// Primary button: blue, brighter under the pointer.
 pub fn primary(ui: &mut Ui, label: &str, enabled: bool) -> Response {
-    button_core(ui, &label.to_uppercase(), t::ui_m(12.0), 1.2, vec2(16.0, 8.0), enabled, |r| {
-        // Disabled: a dim chip with readable text (not grey on grey).
-        if !enabled { return (LIFT, TEXT3); }
-        (if r.is_pointer_button_down_on() { ACCENT_DEEP } else { ACCENT }, INK)
-    })
+    // Disabled: a dim, flat chip with readable text (not grey on grey).
+    if !enabled { return button_core(ui, label, t::ui_m(12.0), vec2(16.0, 9.0), false, |_| (RAISED2, TEXT3)); }
+    button_core(ui, label, t::ui_b(12.0), vec2(17.0, 9.0), true, |r| (if r.hovered() { mix(WARM, TEXT, 0.18) } else { WARM }, INK))
 }
 
-/// Quiet button: raised fill, tinted uppercase text.
+/// Shows which control the keyboard is on.
+fn focus_ring(ui: &Ui, resp: &Response, r: Rect) {
+    if resp.has_focus() { ui.painter().rect_stroke(r.expand(2.5), soft(r.height() + 5.0, 11.0), Stroke::new(1.5_f32, TEXT), egui::StrokeKind::Outside); }
+}
+
+/// Secondary button: raised fill, tinted text.
 pub fn quiet(ui: &mut Ui, label: &str, tint: Color32, enabled: bool) -> Response {
-    button_core(ui, &label.to_uppercase(), t::ui(12.0), 1.0, vec2(13.0, 7.0), enabled, |r| {
+    button_core(ui, label, t::ui_m(12.0), vec2(13.0, 8.0), enabled, |r| {
         (if r.hovered() && enabled { mix(LIFT, TEXT, 0.07) } else { LIFT }, if enabled { tint } else { alpha(tint, 0.45) })
     })
 }
 pub fn quiet_small(ui: &mut Ui, label: &str, tint: Color32, enabled: bool) -> Response {
-    button_core(ui, &label.to_uppercase(), t::ui(10.5), 0.8, vec2(10.0, 5.0), enabled, |r| {
+    button_core(ui, label, t::ui_m(11.0), vec2(10.0, 6.0), enabled, |r| {
         (if r.hovered() && enabled { mix(LIFT, TEXT, 0.07) } else { LIFT }, if enabled { tint } else { alpha(tint, 0.45) })
     })
 }
@@ -99,14 +93,11 @@ pub fn icon(ui: &mut Ui, glyph: &str, size: f32, active: bool) -> Response {
     if ui.is_rect_visible(rect) {
         let hover = resp.hovered();
         let ctx = ui.ctx().clone();
-        let fill = crate::anim::spring(&ctx, resp.id.with("fill"), if hover || active { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
-        let (sx, sy) = crate::anim::jelly(&ctx, resp.id, hover, resp.is_pointer_button_down_on(), true);
+        let fill = crate::anim::spring(&ctx, resp.id.with("fill"), if hover || active { 1.0 } else { 0.0 }, crate::anim::SMOOTH);
+        let k = crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on());
         let fg = if active || hover { TEXT } else { TEXT2 };
-        if fill > 0.01 {
-            let r = Rect::from_center_size(rect.center(), vec2(size * sx, size * sy) * (0.55 + 0.45 * fill.clamp(0.0, 1.15)));
-            ui.painter().rect_filled(r, soft(r.height(), 26.0), if active { LIFT } else { RAISED2 });
-        }
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, t::ui(size * 0.45 * sy.min(1.1)), fg);
+        if fill > 0.01 { ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size() * k), soft(size, 26.0), alpha(if active { LIFT } else { RAISED2 }, fill)); }
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, t::ui(size * 0.45), fg);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
@@ -117,9 +108,7 @@ pub fn link(ui: &mut Ui, s: &str, font: FontId, color: Color32) -> Response {
     let g = galley(ui, s, font, color, 0.0);
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
     let c = if resp.hovered() { TEXT } else { color };
-    // A small hop when the pointer arrives.
-    let hop = crate::anim::spring(ui.ctx(), resp.id.with("hop"), if resp.hovered() { -1.5 } else { 0.0 }, crate::anim::WOBBLE);
-    ui.painter().galley_with_override_text_color(rect.min + vec2(0.0, hop), g, c);
+    ui.painter().galley_with_override_text_color(rect.min, g, c);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
@@ -138,10 +127,9 @@ pub fn vline(ui: &mut Ui) {
 pub fn card_frame(fill: Color32, pad: i8, radius: u8) -> egui::Frame {
     egui::Frame::new().fill(fill).inner_margin(egui::Margin::same(pad)).corner_radius(CornerRadius::same(radius))
 }
-/// A solid card (Card/Bezel): raised fill, soft shadow, full width.
+/// A solid card (Card/Bezel): raised fill, full width.
 pub fn card<R>(ui: &mut Ui, pad: i8, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new().fill(RAISED).inner_margin(egui::Margin::same(pad)).corner_radius(CornerRadius::same(16))
-        .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 14, spread: 0, color: Color32::from_black_alpha(80) })
         .show(ui, |ui| { ui.set_width(ui.available_width()); add(ui) }).inner
 }
 pub fn well<R>(ui: &mut Ui, fill: Color32, pad: egui::Margin, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -159,15 +147,11 @@ pub fn agent_glyph(ui: &mut Ui, family: &str, size: f32) -> Response {
     resp
 }
 
-pub fn status_dot(ui: &mut Ui, color: Color32, size: f32, pulsing: bool) -> Response {
+/// A state's colour as a dot; a small spinner while it is `busy`.
+pub fn status_dot(ui: &mut Ui, color: Color32, size: f32, busy: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size * 2.4, size * 2.4), Sense::hover());
     let c = rect.center();
-    if pulsing {
-        let tm = ui.input(|i| i.time) as f32;
-        let p = (tm / 1.3).fract();
-        ui.painter().circle_stroke(c, size / 2.0 * (1.0 + 1.4 * p), Stroke::new(1.0_f32, alpha(mix(BASE, color, 0.6), 1.0 - p)));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    }
+    if busy { ui.put(rect, egui::Spinner::new().size(size * 1.8).color(color)); return resp; }
     ui.painter().circle_filled(c, size / 2.0, color);
     resp
 }
@@ -256,7 +240,7 @@ pub fn thinking_orb(ui: &mut Ui, size: f32, state: OrbState, tint: Option<Color3
 }
 
 /// ActivityOrb: the run's orb tinted with its agent colour, "<label>…" and a detail line (the open tool, or
-/// agent · elapsed · tokens).
+/// agent, elapsed, tokens).
 pub fn activity_orb(ui: &mut Ui, run: &tensile_core::Run, size: f32) -> Response {
     let state = crate::bridge::g("orbs::OrbState::for_run", || OrbState::for_run(run)).unwrap_or(OrbState::Working);
     ui.horizontal(|ui| {
@@ -273,7 +257,7 @@ pub fn activity_orb(ui: &mut Ui, run: &tensile_core::Run, size: f32) -> Response
 pub fn activity_detail(run: &tensile_core::Run) -> String {
     if let Some(open) = run.tool_calls.iter().rev().find(|c| c.t_end.is_none()) { return open.name.clone(); }
     let out = if run.usage.output > 0 { run.usage.output } else { ((run.text.len() + run.thinking.len()) / 4) as i64 };
-    format!("{} · {} · {} tok", run.agent.short_name(), crate::bridge::fmt_ms(Some(crate::bridge::elapsed_ms(run.started_at))), crate::bridge::fmt_tokens(out))
+    format!("{}, {}, {} tok", run.agent.short_name(), crate::bridge::fmt_ms(Some(crate::bridge::elapsed_ms(run.started_at))), crate::bridge::fmt_tokens(out))
 }
 
 /// Small spinner for steps in progress.
@@ -283,7 +267,7 @@ pub fn metric_tile(ui: &mut Ui, label: &str, value: &str, unit: Option<&str>, co
     egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
-        eyebrow(ui, label);
+        text(ui, label, t::ui(11.0), TEXT3);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             text(ui, value, display_m(20.0), color);
@@ -295,7 +279,12 @@ pub fn metric_tile(ui: &mut Ui, label: &str, value: &str, unit: Option<&str>, co
 /// Segmented control; returns true when the selection changed.
 pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[Option<String>]) -> bool {
     let mut changed = false;
-    egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+    // Claim the full height first: a centred row places a control by the size it asks for, not the size it grows to.
+    let height = galley(ui, "0", t::ui_b(11.5), TEXT, 0.0).size().y + 14.0;
+    let size = vec2(ui.available_width(), height);
+    let layout = if ui.layout().is_horizontal() { *ui.layout() } else { egui::Layout::left_to_right(egui::Align::Center) };
+    ui.allocate_ui_with_layout(size, layout, |ui| egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = height - 4.0;
         // `horizontal` follows the parent's direction; iterate backwards inside right-to-left parents so the
         // options still read left to right.
         let rtl = ui.layout().prefer_right_to_left();
@@ -304,11 +293,11 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
             let mut order: Vec<usize> = (0..options.len()).collect();
             if rtl { order.reverse(); }
             // Lay every option out first, then draw the selection pill where its spring is (it slides between
-            // options, overshoots and stretches while it moves), then the labels on top.
+            // options), then the labels on top.
             let bold = t::ui_b(11.5);
             let mut cells: Vec<(usize, Rect, Response)> = vec![];
             for &i in &order {
-                let g = galley(ui, &options[i].to_uppercase(), bold.clone(), TEXT, 0.8);
+                let g = galley(ui, &options[i], bold.clone(), TEXT, 0.0);
                 let bw = badges.get(i).cloned().flatten().map(|b| galley(ui, &b, t::mono(8.5), TEXT3, 0.0).size().x + 5.0).unwrap_or(0.0);
                 let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + bw + 20.0, g.size().y + 10.0), Sense::click());
                 cells.push((i, rect, resp));
@@ -320,10 +309,9 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
                 let ctx = ui.ctx().clone();
                 // Relative to the control, so scrolling the page doesn't make the pill chase it.
                 let base = cells.iter().map(|c| c.1.left()).fold(f32::INFINITY, f32::min);
-                let x = base + crate::anim::spring(&ctx, id.with("x"), cur.left() - base, crate::anim::BOUNCY);
-                let w = crate::anim::spring(&ctx, id.with("w"), cur.width(), crate::anim::BOUNCY);
-                let stretch = (crate::anim::velocity(&ctx, id.with("x")).abs() / 900.0).min(0.35);
-                let r = Rect::from_min_size(pos2(x - w * stretch * 0.5, cur.top() + cur.height() * stretch * 0.25), vec2(w * (1.0 + stretch), cur.height() * (1.0 - stretch * 0.5)));
+                let x = base + crate::anim::spring(&ctx, id.with("x"), cur.left() - base, crate::anim::SMOOTH);
+                let w = crate::anim::spring(&ctx, id.with("w"), cur.width(), crate::anim::SMOOTH);
+                let r = Rect::from_min_size(pos2(x, cur.top()), vec2(w, cur.height()));
                 ui.painter().rect_filled(r, soft(r.height(), 26.0), ACCENT);
             }
             for (i, rect, resp) in cells {
@@ -331,10 +319,9 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
                 let o = &options[i];
                 if !active && resp.hovered() { ui.painter().rect_filled(rect.shrink(1.0), soft(rect.height(), 26.0), RAISED2); }
                 let fg = if active { INK } else if resp.hovered() { TEXT } else { TEXT3 };
-                let g = galley(ui, &o.to_uppercase(), if active { t::ui_b(11.5) } else { t::ui_m(11.5) }, fg, 0.8);
-                let hop = crate::anim::spring(ui.ctx(), resp.id.with("hop"), if resp.hovered() && !active { -1.5 } else { 0.0 }, crate::anim::WOBBLE);
+                let g = galley(ui, o, if active { t::ui_b(11.5) } else { t::ui_m(11.5) }, fg, 0.0);
                 let x = rect.left() + 10.0;
-                let gy = rect.center().y - g.size().y / 2.0 + hop;
+                let gy = rect.center().y - g.size().y / 2.0;
                 let gw = g.size().x;
                 ui.painter().galley(pos2(x, gy), g, fg);
                 if let Some(b) = badges.get(i).cloned().flatten() {
@@ -346,7 +333,7 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
                 if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
             }
         });
-    });
+    }));
     changed
 }
 
@@ -362,19 +349,47 @@ pub fn field(ui: &mut Ui, value: &mut String, hint: &str, font: FontId, password
 pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(30.0, 17.0), Sense::click());
     if resp.clicked() { *on = !*on; resp.mark_changed(); }
-    // The knob springs across, overshoots, and stretches in the direction it travels.
-    let ctx = ui.ctx().clone();
-    let tt = crate::anim::spring(&ctx, resp.id.with("knob"), if *on { 1.0 } else { 0.0 }, crate::anim::BOUNCY);
-    let v = crate::anim::velocity(&ctx, resp.id.with("knob")).abs();
-    let fill = tt.clamp(0.0, 1.0);
-    ui.painter().rect_filled(rect, CornerRadius::same(9), mix(mix(LIFT, TEXT, 0.12), mix(LIFT, ACCENT, 0.85), fill));
-    let x = egui::lerp(rect.left() + 8.5..=rect.right() - 8.5, tt);
-    let stretch = (v / 14.0).min(0.6);
-    let press = if resp.is_pointer_button_down_on() { 1.5 } else { 0.0 };
-    let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(13.0 * (1.0 + stretch) + press * 2.0, 13.0 * (1.0 - stretch * 0.25)));
-    ui.painter().rect_filled(knob, CornerRadius::same(7), if fill > 0.5 { INK } else { TEXT3 });
+    let k = crate::anim::spring(ui.ctx(), resp.id.with("knob"), if *on { 1.0 } else { 0.0 }, crate::anim::SMOOTH).clamp(0.0, 1.0);
+    ui.painter().rect_filled(rect, CornerRadius::same(8), mix(mix(LIFT, TEXT, 0.12), WARM, k));
+    focus_ring(ui, &resp, rect);
+    let x = egui::lerp(rect.left() + 8.5..=rect.right() - 8.5, k);
+    ui.painter().circle_filled(pos2(x, rect.center().y), 6.5, if k > 0.5 { INK } else { TEXT3 });
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
+}
+
+/// A slider for a whole number: drag it, click along it, or use the arrow keys.
+pub fn slider(ui: &mut Ui, v: &mut i64, min: i64, max: i64, width: f32) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click_and_drag());
+    let track = Rect::from_center_size(rect.center(), vec2(width - 14.0, 4.0));
+    let mut to = *v;
+    if let Some(p) = resp.interact_pointer_pos() { to = (min as f32 + (p.x - track.left()) / track.width() * (max - min) as f32).round() as i64; }
+    if resp.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        to += ui.input(|i| i.num_presses(egui::Key::ArrowRight) as i64 - i.num_presses(egui::Key::ArrowLeft) as i64) * 5;
+    }
+    let to = to.clamp(min, max);
+    if to != *v { *v = to; resp.mark_changed(); }
+    let x = track.left() + track.width() * (*v - min) as f32 / (max - min).max(1) as f32;
+    let p = ui.painter();
+    p.rect_filled(track, CornerRadius::same(2), mix(LIFT, TEXT, 0.12));
+    p.rect_filled(Rect::from_min_max(track.min, pos2(x, track.bottom())), CornerRadius::same(2), WARM);
+    p.circle_filled(pos2(x, track.center().y), if resp.hovered() || resp.dragged() { 7.5 } else { 6.5 }, TEXT);
+    focus_ring(ui, &resp, rect);
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp.widget_info(|| egui::WidgetInfo::slider(true, *v as f64, ""));
+    resp
+}
+
+/// Text centred vertically on `at`, drawn `scale` times its font's size. Growing text is one large layout shrunk to
+/// fit, so it swells smoothly instead of stepping through font sizes.
+pub fn scaled_text(p: &egui::Painter, at: egui::Pos2, s: &str, font: FontId, color: Color32, scale: f32) {
+    if (scale - 1.0).abs() < 0.005 { p.text(at, Align2::LEFT_CENTER, s, font, color); return; }
+    let g = p.layout_no_wrap(s.to_string(), FontId::new(font.size * 2.0, font.family), color);
+    let k = scale / 2.0;
+    let mut shape: egui::Shape = egui::epaint::TextShape::new(egui::Pos2::ZERO, g.clone(), color).into();
+    shape.transform(egui::emath::TSTransform::new(at.to_vec2() - vec2(0.0, g.size().y * k / 2.0), k));
+    p.add(shape);
 }
 
 /// A strip that drags the window (the title bar is hidden).
