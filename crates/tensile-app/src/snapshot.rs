@@ -23,6 +23,8 @@ pub struct Driver {
     remote_phase: u8,
     /// Close the attachment viewer before the next step.
     close_viewer: bool,
+    /// Frames a `press=` or `drag=` step has been going.
+    frames: u8,
 }
 
 /// TENSILE_SNAPSHOT_ATTACH: comma-separated files for the attachment steps.
@@ -43,7 +45,26 @@ impl Driver {
         let _ = std::fs::create_dir_all(&dir);
         let steps = std::env::var("TENSILE_SNAPSHOT_SECTIONS").unwrap_or_else(|_| "home,settings,library,runs".into())
             .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        Some(Driver { dir, steps, i: 0, since: Instant::now() + Duration::from_secs(2), requested: false, started: false, term_cmd: None, remote_rx: None, remote_phase: 0, close_viewer: false, quit: std::env::var("TENSILE_SNAPSHOT_QUIT").is_ok_and(|v| v == "1") })
+        Some(Driver { dir, steps, i: 0, since: Instant::now() + Duration::from_secs(2), requested: false, started: false, term_cmd: None, remote_rx: None, remote_phase: 0, close_viewer: false, frames: 0, quit: std::env::var("TENSILE_SNAPSHOT_QUIT").is_ok_and(|v| v == "1") })
+    }
+
+    /// `press=Enter` presses a key and `drag=x1:y1:x2:y2` drags with the pointer: raw input, so the app reads it like a
+    /// person's. Neither takes a screenshot.
+    pub fn input(&mut self, raw: &mut egui::RawInput) {
+        raw.events.extend(pointer().map(egui::Event::PointerMoved));
+        let Some(step) = self.steps.get(self.i).filter(|_| Instant::now() >= self.since).cloned() else { return };
+        if let Some(key) = step.strip_prefix("press=").and_then(egui::Key::from_name) {
+            raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            self.next(500);
+        } else if let Some(at) = step.strip_prefix("drag=") {
+            let v: Vec<f32> = at.split(':').filter_map(|n| n.parse().ok()).collect();
+            let [x1, y1, x2, y2] = v[..] else { eprintln!("[snapshot] drag wants x1:y1:x2:y2"); return self.next(0) };
+            let pos = egui::pos2(x1, y1).lerp(egui::pos2(x2, y2), (self.frames.saturating_sub(2) as f32 / 8.0).min(1.0));
+            raw.events.push(egui::Event::PointerMoved(pos));
+            if matches!(self.frames, 1 | 14) { raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: self.frames == 1, modifiers: egui::Modifiers::NONE }); }
+            self.frames += 1;
+            if self.frames > 15 { self.next(500); }
+        }
     }
 
     /// Before the frame: switch to the current step's section and ask for a screenshot once it settled.
@@ -126,6 +147,36 @@ impl Driver {
             }
             return;
         }
+        if step.starts_with("press=") || step.starts_with("drag=") { return; }
+        // `tell` says TENSILE_SNAPSHOT_TELL to the working chat, `queue` schedules TENSILE_SNAPSHOT_NEXT as a new chat
+        // after it, `reply` leaves TENSILE_SNAPSHOT_NEXT as its next message and `stop` stops it; all wait for a live run. No screenshot.
+        if matches!(step.as_str(), "tell" | "queue" | "reply" | "stop") {
+            let Some((chat, agent, busy)) = s.runs.iter().find(|r| r.status.is_active()).map(|r| (r.thread().to_string(), r.agent.id.clone(), !r.tool_calls.is_empty() || !r.text.is_empty())) else {
+                if Instant::now() > self.since + Duration::from_secs(30) { eprintln!("[snapshot] {step}: no live run"); self.next(200); }
+                return;
+            };
+            if step == "tell" && !busy && Instant::now() < self.since + Duration::from_secs(40) { return; }
+            if step == "stop" { s.stop_thread(&chat); eprintln!("[snapshot] stop"); self.next(2500); return; }
+            let text = std::env::var(if step == "tell" { "TENSILE_SNAPSHOT_TELL" } else { "TENSILE_SNAPSHOT_NEXT" }).unwrap_or_else(|_| "Also say the word banana.".into());
+            let ok = if step == "tell" { s.tell(&chat, &text, &agent) } else { s.queue(&chat, &text, step == "reply", Some(agent.clone())) };
+            eprintln!("[snapshot] {step}: {ok}; can tell {}; unread {}; waiting {}", s.can_tell(&chat, &agent), s.unread_notes(&chat).len(), s.board().waiting.len());
+            self.next(300);
+            return;
+        }
+        // `report`: prints every chat with its turns, notes, links and what started it.
+        if step == "report" {
+            if Instant::now() < self.since { return; }
+            let b = s.board();
+            for th in s.threads() {
+                let runs: Vec<_> = th.runs.iter().map(|i| &s.runs[*i]).collect();
+                eprintln!("[snapshot] chat \"{}\" {} group {:?} started after {:?}", runs[0].title, s.chat_state(&th), b.group_of(&th.id).map(|g| &g.name), runs[0].environment.get(tensile_core::board::STARTED_AFTER).and_then(|c| s.chat_name(c)));
+                for r in runs { eprintln!("[snapshot]   you: {:?} notes: {:?} it: {:?}", r.prompt, r.notes().collect::<Vec<_>>(), r.answer().chars().take(300).collect::<String>()); }
+            }
+            eprintln!("[snapshot] on {:?} / {:?}, box {:?} (cursor in it: {}), tasks {}, pet {}", s.section, s.library_tab, s.composer, ctx.memory(|m| m.has_focus(egui::Id::new("composer-input"))), s.ov.tasks, s.ov.pet);
+            eprintln!("[snapshot] waiting: {:?}", b.waiting.iter().map(|w| (&w.prompt, w.due, &w.held)).collect::<Vec<_>>());
+            self.next(200);
+            return;
+        }
         if step == "wait" {
             if s.live_runs() == 0 || Instant::now() > self.since + Duration::from_secs(240) { self.next(1500); }
             return;
@@ -136,14 +187,46 @@ impl Driver {
         if !self.started {
             self.started = true;
             s.ov.palette = false; s.ov.guide = false; s.ov.first_run = false; s.show_new_project = false; s.show_clone = false;
+            s.ov.tasks = false; s.ov.pet = false; s.ov.resets = None;
+            if self.i > 0 && self.steps[self.i - 1].starts_with("slash=") { s.composer.clear(); }
             egui::Popup::close_all(ctx);
             if step != "terminal" { s.show_terminal = false; }
             if !step.starts_with("preview") { s.preview = None; }
-            ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("snapshot-icons")); d.remove_temp::<bool>(egui::Id::new("snapshot-logos")); d.remove_temp::<bool>(egui::Id::new("snapshot-scroll-top")); });
+            ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("snapshot-icons")); d.remove_temp::<bool>(egui::Id::new("snapshot-logos")); d.remove_temp::<bool>(egui::Id::new("snapshot-pets")); d.remove_temp::<bool>(egui::Id::new("snapshot-scroll-top")); });
             match step.as_str() {
                 st if st == "palette" || st.starts_with("palette=") => {
                     s.ov.palette = true; s.ov.palette_index = 0; s.ensure_all_files();
                     s.ov.palette_query = st.strip_prefix("palette=").map(String::from).unwrap_or_else(|| std::env::var("TENSILE_SNAPSHOT_PALETTE").unwrap_or_default());
+                }
+                // The message box (`reply-slash=`: a chat's reply box) with a command typed into it, + for a space, and the sheets commands open. `resets` only asks Codex
+                // what is saved; nothing here ever uses one.
+                st if st.starts_with("slash=") => { s.section = crate::state::Section::Home; s.selected_thread = None; s.composer = st[6..].replace('+', " "); s.focus_composer = true; }
+                st if st.starts_with("reply-slash=") => {
+                    s.section = crate::state::Section::Home;
+                    let Some(id) = s.threads().first().map(|t| t.id.clone()) else { if Instant::now() < self.since + Duration::from_secs(8) { self.started = false; } return; };
+                    s.follow_text.insert(id.clone(), st[12..].replace('+', " "));
+                    s.selected_thread = Some(id);
+                }
+                "tasks" => s.ov.tasks = true,
+                "resets" => s.open_resets(),
+                "wardrobe" => s.ov.pet = true,
+                "pets" => ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-pets"), true)),
+                // Made-up links and waiting chats on the project's own chats, in memory only.
+                "links" => {
+                    s.section = crate::state::Section::Home;
+                    let ids: Vec<String> = s.threads().into_iter().map(|t| t.id).take(5).collect();
+                    let Some(ws) = s.workspace.clone().filter(|_| ids.len() > 3) else { if Instant::now() < self.since + Duration::from_secs(8) { self.started = false; } return; };
+                    let mut b = tensile_core::board::Board::default();
+                    b.link(&ids[2], &ids[0], "Sign-in work");
+                    b.link(&ids[3], &ids[0], "");
+                    let w = |after: &str, prompt: &str| tensile_core::board::Waiting::new(after, prompt, None, s.settings.permission, vec![]);
+                    let first = w(&ids[0], "Write tests for the new sign-in screen");
+                    let second = w(&first.id, "Update the README with what changed");
+                    let mut held = w(&ids[1], "Release notes for this version");
+                    held.held = Some("was stopped".into());
+                    b.waiting = vec![first, second, held];
+                    s.boards.insert(ws.canonicalize().unwrap_or(ws), b);
+                    s.selected_thread = Some(ids[0].clone());
                 }
                 "guide" => s.ov.guide = true,
                 "firstrun" => s.ov.first_run = true,
@@ -356,6 +439,7 @@ impl Driver {
         self.i += 1;
         self.requested = false;
         self.started = false;
+        self.frames = 0;
         self.since = Instant::now() + Duration::from_millis(settle_ms);
     }
 

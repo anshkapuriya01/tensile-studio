@@ -14,6 +14,8 @@ pub mod grok;
 pub mod grok_bot;
 pub mod http;
 pub mod local_servers;
+pub mod codex_live;
+pub mod steer;
 
 #[derive(Clone, Debug)]
 pub struct RunRequest {
@@ -40,6 +42,8 @@ pub struct RunRequest {
     pub hub: Option<std::sync::Arc<crate::mcp::Hub>>,
     /// How hard the model should think, one of the agent's `efforts`; None leaves it to the model.
     pub effort: Option<String>,
+    /// Notes the user sends while the run works; None = the run takes none.
+    pub steer: Option<steer::Steer>,
 }
 
 impl RunRequest {
@@ -47,7 +51,7 @@ impl RunRequest {
         RunRequest { agent, prompt, system, workspace, permission, timeout_secs: 0.0, api_key: None, max_tokens: None,
             extra_read_dirs: vec![], allowed_tools: vec![], images: vec![], image_files: vec![], resume_session_id: None,
             extra_env: BTreeMap::new(), history: vec![], use_tools: true, optional_tools: BTreeSet::new(),
-            connectors: vec![], hub: None, effort: None }
+            connectors: vec![], hub: None, effort: None, steer: None }
     }
     /// System and user prompt in one string, for backends without a separate system field.
     pub fn combined_prompt(&self) -> String {

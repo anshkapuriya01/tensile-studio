@@ -9,7 +9,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Mod
 #[derive(Clone)]
 enum Act {
     NewChat, NewProject, OpenFolder, Clone, RunApp, ToggleExplorer, ToggleTerminal, Go(Section), Library(LibraryTab), Rescan, Guide, FirstRun,
-    Pull, Push, NewPr, Publish, CloseProject, Thread(String), Skill(String), Agent(String), Workspace(String), File(String),
+    Pull, Push, NewPr, Publish, CloseProject, Tasks, Pet, Resets, Thread(String), Skill(String), Agent(String), Workspace(String), File(String),
 }
 
 #[derive(Clone)]
@@ -60,6 +60,9 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
     out.push(item("How Tensile works", "⌘/", "?", "Action", Act::Guide));
     out.push(item("First-run setup", "", "◎", "Action", Act::FirstRun));
     out.push(item("Usage limits", "Library", "◔", "Action", Act::Library(LibraryTab::Usage)));
+    if s.workspace.is_some() { out.push(item("Tasks: working and waiting chats", "/tasks", "⏱", "Action", Act::Tasks)); }
+    out.push(item("Saved Codex limit resets", "/resets", "⟳", "Action", Act::Resets));
+    out.push(item(format!("Dress up {}", s.settings.pet.name), "/pet", "◉", "Action", Act::Pet));
     out.push(item("Browse skills", "Library", "◆", "Action", Act::Library(LibraryTab::Skills)));
     out.push(item("Install tools", "Library", "⬇", "Action", Act::Library(LibraryTab::Tools)));
     out.push(item("Models on this Mac", "Library", "▤", "Action", Act::Library(LibraryTab::Models)));
@@ -119,6 +122,9 @@ fn run(s: &mut State, act: Act) {
         Act::Rescan => s.refresh_agents(),
         Act::Guide => s.ov.guide = true,
         Act::FirstRun => s.ov.first_run = true,
+        Act::Tasks => s.ov.tasks = true,
+        Act::Pet => s.ov.pet = true,
+        Act::Resets => s.open_resets(),
         Act::Pull => s.pull(),
         Act::Push => s.push(),
         Act::NewPr => { s.section = Section::Pulls; s.open_new_pr(); }

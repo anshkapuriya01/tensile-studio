@@ -1,5 +1,6 @@
 //! One conversation: header, turns (your message, live thinking, tool steps, the answer with code blocks),
-//! Needs input + Answer panel and the reply box with agent switch (ThreadsView.swift).
+//! Needs input + Answer panel and the reply box with agent switch (ThreadsView.swift). While the agent works the reply
+//! box talks to it without stopping it, or keeps the message for when the turn ends.
 use crate::bridge;
 use crate::state::{Section, State, ThreadInfo};
 use crate::theme::{self as t, *};
@@ -46,6 +47,8 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
                 turn(ui, s, r, i + 1 == runs.len());
                 ui.add_space(26.0);
             }
+            // The character on the reply box stands in front of the conversation's end: leave him his place.
+            if s.settings.pet.on { ui.add_space(views::babe::SMALL * 0.8); }
         });
     });
 
@@ -55,6 +58,7 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let grow_rect = egui::Rect::from_min_size(bottom_rect.min, vec2(bottom_rect.width(), max_bottom.max(bottom_rect.height())));
     let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(grow_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     bottom.set_clip_rect(bottom_rect.intersect(clip));
+    let (mut card, mut above) = (None, None);
     w::centered(&mut bottom, 916.0, 28.0, |ui| {
         ui.add_space(8.0);
         let correcting = s.correction.as_ref().is_some_and(|c| c.thread_id == th.id);
@@ -62,7 +66,8 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
             correction_panel(ui, s);
         } else {
             if let (Some(q), false) = (&th.pending, th.live) { needs_input_banner(ui, s, th, q, &last.agent.short_name()); ui.add_space(10.0); }
-            follow_up_bar(ui, s, th, &last);
+            above = waiting(ui, s, th);
+            card = Some(follow_up_bar(ui, s, th, &last));
         }
         ui.add_space(18.0);
     });
@@ -72,7 +77,31 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
         ui.ctx().request_discard("thread reply box height changed");
         ui.ctx().request_repaint();
     }
+    if let Some(card) = card { views::babe::on_reply_box(ui, s, th, &last, card, above.unwrap_or(card.top()), full.intersect(clip)); }
     ui.advance_cursor_after_rect(full);
+}
+
+/// Above the reply box: messages the agent hasn't read yet, and what goes ahead when this chat is done. Returns where
+/// they start.
+fn waiting(ui: &mut Ui, s: &mut State, th: &ThreadInfo) -> Option<f32> {
+    let notes = s.unread_notes(&th.id);
+    let next: Vec<_> = s.board().waiting_for(&th.id).cloned().collect();
+    if notes.is_empty() && next.is_empty() { return None; }
+    let top = ui.cursor().top();
+    const SHOWN: usize = 4;
+    let wide = ui.available_width() - if s.settings.pet.on { views::babe::SMALL + 46.0 } else { 0.0 };
+    ui.allocate_ui_with_layout(vec2(wide, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(wide);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for n in notes.iter().take(SHOWN) {
+            if views::tasks::row(ui, crate::icons::Ic::Pen, TEXT3, &crate::flow::first_line(&n.text), "not read yet", &["Take back"], false).is_some() { s.take_back(&th.id, n); }
+        }
+        for q in next.iter().take(SHOWN.saturating_sub(notes.len())) { views::tasks::waiting_row(ui, s, q, true); }
+        let more = (notes.len() + next.len()).saturating_sub(SHOWN);
+        if more > 0 && w::link(ui, &format!("{more} more"), t::ui_m(11.0), TEXT3).clicked() { s.ov.tasks = true; }
+    });
+    ui.add_space(8.0);
+    Some(top)
 }
 
 fn ruler_id(thread: &str) -> Id { Id::new(("ruler-jump", thread)) }
@@ -132,6 +161,11 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
                             bridge::fmt_tokens(tokens), if cost > 0.0 { format!(" ({})", bridge::fmt_cost(Some(cost))) } else { String::new() },
                             bridge::fmt_tokens(ctx_tokens), if s.settings.auto_compact { "Tensile compacts it first" } else { "Automatic compaction is off; it would compact" },
                             bridge::fmt_tokens(limit), s.settings.compact_percent, prev.agent.short_name(), bridge::fmt_tokens(compaction::MAX_BEFORE_COMPACT)));
+                    // The chat that started this one by finishing.
+                    if let Some((id, name)) = runs[0].environment.get(tensile_core::board::STARTED_AFTER).and_then(|id| Some((id.clone(), s.chat_name(id)?))) {
+                        let short = if name.chars().count() > 34 { format!("{}…", name.chars().take(33).collect::<String>()) } else { name.clone() };
+                        if w::link(ui, &format!("started after \"{short}\""), t::mono(9.5), TEXT3).on_hover_text(format!("Open \"{name}\"")).clicked() { s.selected_thread = Some(id); }
+                    }
                 });
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -145,6 +179,7 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
                     .on_hover_text("Compact: replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
                     s.compact_thread(&th.id, None);
                 }
+                views::tasks::link_button(ui, s, &th.id);
                 home::dev_server_control(ui, s);
                 if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
             });
@@ -182,6 +217,19 @@ fn compaction_divider(ui: &mut Ui, run: &Run) {
     }
 }
 
+/// Your words on their own plate, as wide as they are.
+fn said(ui: &mut Ui, text: &str) {
+    let max_w = 620.0f32.min(ui.available_width());
+    let g = ui.fonts_mut(|f| { let mut j = w::job(text, t::ui(13.0), TEXT, 0.0); j.wrap.max_width = max_w - 28.0; f.layout_job(j) });
+    let wdt = g.size().x + 28.0;
+    ui.allocate_ui_with_layout(vec2(wdt, g.size().y + 22.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::Frame::new().fill(RAISED2).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 11)).show(ui, |ui| {
+            ui.set_max_width(max_w - 28.0);
+            ui.add(egui::Label::new(egui::RichText::new(text).font(t::ui(13.0)).color(TEXT)).wrap().selectable(true));
+        });
+    });
+}
+
 fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
     if compaction::is_compaction(run) { compaction_divider(ui, run); return; }
     // Your message, right-aligned.
@@ -196,15 +244,7 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
                 }
             });
         });
-        let max_w = 620.0f32.min(ui.available_width());
-        let g = ui.fonts_mut(|f| { let mut j = w::job(&run.prompt, t::ui(13.0), TEXT, 0.0); j.wrap.max_width = max_w - 28.0; f.layout_job(j) });
-        let wdt = g.size().x + 28.0;
-        ui.allocate_ui_with_layout(vec2(wdt, g.size().y + 22.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            egui::Frame::new().fill(RAISED2).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 11)).show(ui, |ui| {
-                ui.set_max_width(max_w - 28.0);
-                ui.add(egui::Label::new(egui::RichText::new(&run.prompt).font(t::ui(13.0)).color(TEXT)).wrap().selectable(true));
-            });
-        });
+        said(ui, &run.prompt);
         if let Some(atts) = run.attachments.as_ref().filter(|a| !a.is_empty()) {
             // Preview cards under your message; click one to see the file.
             let files: Vec<std::path::PathBuf> = atts.iter().map(|a| std::path::PathBuf::from(&a.path)).collect();
@@ -218,6 +258,15 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
             if let Some(i) = open { crate::views::viewer::open(s, files, i); }
         }
     });
+    // What you added while it worked, as the agent read it.
+    for e in run.events.iter().filter(|e| e.kind == tensile_core::exec::steer::EVENT) {
+        ui.add_space(10.0);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            w::text(ui, format!("You added this {} in", bridge::fmt_ms(Some(e.t * 1000.0))), t::ui_m(10.5), TEXT3);
+            said(ui, e.body.as_deref().unwrap_or_default());
+        });
+    }
     ui.add_space(14.0);
 
     // The agent's side.
@@ -470,24 +519,33 @@ fn needs_input_banner(ui: &mut Ui, s: &mut State, th: &ThreadInfo, q: &str, agen
     });
 }
 
-fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
+/// Sends what is in the reply box: as the next message, or to the agent that is working.
+fn submit(s: &mut State, th: &ThreadInfo, text: &mut String, chosen: &str) {
+    if text.trim().is_empty() { return; }
+    let sent = if th.live { s.tell(&th.id, text, chosen) } else { let agent = s.follow_agent.get(&th.id).cloned(); s.send_follow_up(&th.id, FollowUpKind::FollowUp, text, agent) };
+    if sent { text.clear(); }
+}
+
+/// The reply box; returns where it is.
+fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) -> egui::Rect {
     let chosen = s.follow_agent.get(&th.id).cloned().unwrap_or_else(|| last.agent.id.clone());
     let input_id = Id::new(("reply", &th.id));
-    egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16))
+    // Can the working agent read a message right now?
+    let tell = th.live && s.can_tell(&th.id, &chosen);
+    let mut menu = vec![];
+    let card = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16))
         .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(80) }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut text = s.follow_text.remove(&th.id).unwrap_or_default();
         egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 4 }).show(ui, |ui| {
             let name = s.agent(Some(&chosen)).map(|a| a.short_name()).unwrap_or_else(|| last.agent.short_name());
-            let hint = if th.live { format!("{} is working. You can type your next message now.", last.agent.short_name()) } else { format!("Reply to {name}") };
+            let hint = if tell { format!("Tell {name} something while it works  (/ for commands)") } else if th.live { format!("Write {name}'s next message, it goes out when this turn ends") } else { format!("Reply to {name}  (/ for commands)") };
+            menu = views::slash::keys(ui, s, &mut text, input_id, Some(&th.id));
             let send = composer::chat_input(ui, input_id, &mut text, &hint, 13.5, 40.0, 180.0, false);
             composer::mention_strip(ui, s, &mut text, input_id);
             composer::mention_summary(ui, s, &text);
             if !s.composer_attachments.is_empty() { ui.add_space(4.0); composer::attachment_chips(ui, s); }
-            if send && !th.live && !text.trim().is_empty() {
-                let agent = s.follow_agent.get(&th.id).cloned();
-                if s.send_follow_up(&th.id, FollowUpKind::FollowUp, &text, agent) { text.clear(); }
-            }
+            if send { submit(s, th, &mut text, &chosen); }
         });
         egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 10 }).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -496,12 +554,17 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
                 composer::skill_picker(ui, s, Id::new(("reply-skills", &th.id)), &mut text);
                 compact_chip(ui, s, th, last);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = !th.live && !text.trim().is_empty();
-                    if w::primary(ui, "Send", can).on_hover_text("Return sends, Shift+Return adds a new line").clicked() {
-                        let agent = s.follow_agent.get(&th.id).cloned();
-                        if s.send_follow_up(&th.id, FollowUpKind::FollowUp, &text, agent) { text.clear(); }
+                    let can = !text.trim().is_empty() && menu.is_empty();
+                    let (label, tip) = if !th.live { ("Send", "Return sends, Shift+Return adds a new line".to_string()) }
+                        else if tell { ("Tell it now", format!("{} reads this between two steps and keeps working. Return sends it.", last.agent.short_name())) }
+                        else if !s.composer_attachments.is_empty() { ("Send after this", "Files go with a new message, so this waits until the turn ends.".to_string()) }
+                        else if chosen != last.agent.id { ("Send after this", "The agent you picked gets this when the turn ends.".to_string()) }
+                        else { ("Send after this", format!("{} takes no messages while it works, so this goes out when the turn ends.", last.agent.short_name())) };
+                    if w::primary(ui, label, can).on_hover_text(tip).clicked() { submit(s, th, &mut text, &chosen); }
+                    if th.live {
+                        later_menu(ui, s, th, &mut text, &chosen, tell);
+                        if w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
                     }
-                    if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
                     let help = if chosen == last.agent.id { "The same agent continues its own session" } else { "A different agent gets this thread's earlier turns as context" };
                     if let Some(a) = views::agent_menu(ui, s, Id::new(("reply-agent", &th.id)), Some(&chosen), "Agent") { s.follow_agent.insert(th.id.clone(), a.id); }
                     if let Some(a) = views::effort_menu(ui, s, Id::new(("reply-effort", &th.id)), Some(&chosen)) { s.follow_agent.insert(th.id.clone(), a); }
@@ -510,7 +573,31 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
             });
         });
         if !text.is_empty() { s.follow_text.insert(th.id.clone(), text); }
-    });
+    }).response.rect;
+    if !menu.is_empty() {
+        let mut text = s.follow_text.remove(&th.id).unwrap_or_default();
+        views::slash::show(ui, s, &menu, &mut text, input_id, Some(&th.id), card, true);
+        if !text.is_empty() { s.follow_text.insert(th.id.clone(), text); }
+    }
+    card
+}
+
+/// For words that should wait: this chat's next message, or a new chat that starts when this one is done.
+fn later_menu(ui: &mut Ui, s: &mut State, th: &ThreadInfo, text: &mut String, chosen: &str, tell: bool) {
+    let id = Id::new(("reply-later", &th.id));
+    let r = w::quiet(ui, "Later", TEXT, !text.trim().is_empty()).on_hover_text("Keep this until the turn ends");
+    if text.trim().is_empty() { return; }
+    let mut to = None;
+    egui::Popup::from_toggle_button_response(&r).id(id).width(300.0).gap(6.0).align(egui::RectAlign::TOP_END).frame(views::popup_frame())
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(290.0);
+            if tell && views::menu_row(ui, "↩", "Send here when this turn ends", false).clicked() { to = Some(true); }
+            if views::menu_row(ui, "⏱", "Start a new chat when this one is done", false).clicked() { to = Some(false); }
+        });
+    if let Some(here) = to {
+        if s.queue(&th.id, text, here, Some(chosen.to_string())) { text.clear(); }
+        egui::Popup::close_id(ui.ctx(), id);
+    }
 }
 
 /// T3 Code's Compact chip: shown when the next message will compact the chat first; click to keep the full history

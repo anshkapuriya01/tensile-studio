@@ -17,7 +17,10 @@ env -u NODE_ENV cargo test --workspace             # engine, Swift-compatibility
 | --- | --- |
 | `crates/tensile-core` | model (JSON-compatible with Swift), prompts, skills, memory, Keychain, permissions, Rust Anything, file blocks, attachments, shell, run recorder, discovery, CLI adapters (Claude Code, Codex, Gemini CLI, OpenCode, Antigravity, Grok Build, custom), streaming HTTP adapters (OpenAI-compatible, Anthropic, Ollama, Gemini), the tool loop and tools, local servers, connectors (`mcp/`: MCP client, sign-in, catalog and the gateway agents use), workspace, git, dev server, usage |
 | `crates/tensile-core/src/exec/grok_bot.rs` | Grok Bot as an agent: a task goes to its routine's webhook, the answer comes back through the Tensile Cloud connector with a one-time code |
+| `crates/tensile-core/src/exec/steer.rs`, `codex_live.rs` | Messages to an agent while it works: Claude Code over its input stream, Codex over `codex app-server`, API and local models between two tool calls |
+| `crates/tensile-core/src/board.rs` | Linked chats and chats that wait for another one, per project in `.tensile/board.json` |
 | `crates/tensile-app` | egui UI: sidebar, composer, threads, explorer, Runs, Changes, Library, Connectors, Settings, permission overlay. `TENSILE_FPS=1` prints redraw rate |
+| `crates/tensile-app/src/views/babe.rs`, `slash.rs`, `tasks.rs` | Hungry Babe (the character on the message box), `/` commands, the Tasks sheet |
 | `crates/tensilectl` | CLI: discover, run, ask, prompt, tool, skills, serve, quota, runtimes, permissions, git, runs, suggest, bench, mcp (list, tools, call, ask) |
 
 Not ported: Apple's on-device model (listed as unavailable), command palette, Guide, pull requests view,

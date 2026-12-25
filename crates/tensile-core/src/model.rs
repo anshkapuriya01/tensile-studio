@@ -162,6 +162,8 @@ pub enum PermissionMode {
 
 impl PermissionMode {
     pub const ALL: [PermissionMode; 3] = [PermissionMode::ReadOnly, PermissionMode::WorkspaceWrite, PermissionMode::FullAuto];
+    /// The more careful of the two.
+    pub fn least(self, other: PermissionMode) -> PermissionMode { Self::ALL.into_iter().find(|m| *m == self || *m == other).unwrap_or(self) }
     pub fn title(self) -> &'static str {
         match self { PermissionMode::ReadOnly => "Read only", PermissionMode::WorkspaceWrite => "Edit workspace", PermissionMode::FullAuto => "Full auto" }
     }
@@ -422,6 +424,12 @@ impl Run {
     /// The answer to show: the final message when the agent reported one, else everything it wrote.
     pub fn answer(&self) -> &str {
         match &self.final_answer { Some(f) if !f.trim().is_empty() => f, _ => &self.text }
+    }
+    /// What the user added while the run worked, as the model read it.
+    pub fn notes(&self) -> impl Iterator<Item = &str> { self.events.iter().filter(|e| e.kind == crate::exec::steer::EVENT).filter_map(|e| e.body.as_deref()) }
+    /// Everything the user said in this turn: the prompt and the notes (later turns are told this).
+    pub fn request(&self) -> String {
+        std::iter::once(self.prompt.as_str()).chain(self.notes()).collect::<Vec<_>>().join("\n\n")
     }
     pub fn tokens_per_second(&self) -> Option<f64> {
         if let Some(r) = self.reported_tokens_per_second { if r > 0.0 { return Some(r); } }

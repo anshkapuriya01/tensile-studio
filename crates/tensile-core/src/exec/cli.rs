@@ -50,8 +50,31 @@ pub async fn stream(bin: &str, args: &[String], req: &RunRequest, rec: &RunRecor
 /// reports `cancelled`; callers that set `stop` themselves check their own error first).
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_ex(bin: &str, args: &[String], req: &RunRequest, rec: &RunRecorder, stdin: Option<String>, env: &[(&str, &str)],
-                       mut on_line: impl FnMut(&str) + Send + 'static, mut on_err: impl FnMut(&str) + Send + 'static,
+                       on_line: impl FnMut(&str) + Send + 'static, on_err: impl FnMut(&str) + Send + 'static,
                        stop: Option<tokio::sync::watch::Receiver<bool>>) -> ProcessResult {
+    let (opts, out, err_cb) = prepare(bin, args, req, rec, stdin, env, on_line, on_err);
+    let result = match stop {
+        Some(rx) => shell::run_streaming_cancel(bin, args, opts, rx, Some(out), Some(err_cb)).await,
+        None => shell::run_streaming(bin, args, opts, Some(out), Some(err_cb)).await,
+    };
+    record_exit(rec, &result);
+    result
+}
+
+/// `stream_ex` for a CLI that keeps reading its stdin: strings from `input` go in as they come, and dropping the sender
+/// ends its input.
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_live(bin: &str, args: &[String], req: &RunRequest, rec: &RunRecorder, input: tokio::sync::mpsc::UnboundedReceiver<String>, env: &[(&str, &str)],
+                         on_line: impl FnMut(&str) + Send + 'static, stop: Option<tokio::sync::watch::Receiver<bool>>) -> ProcessResult {
+    let (opts, out, err_cb) = prepare(bin, args, req, rec, None, env, on_line, |_| {});
+    let result = shell::run_live(bin, args, opts, stop, input, Some(out), Some(err_cb)).await;
+    record_exit(rec, &result);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare(bin: &str, args: &[String], req: &RunRequest, rec: &RunRecorder, stdin: Option<String>, env: &[(&str, &str)],
+           mut on_line: impl FnMut(&str) + Send + 'static, mut on_err: impl FnMut(&str) + Send + 'static) -> (RunOptions, shell::LineCallback, shell::LineCallback) {
     let name = std::path::Path::new(bin).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| bin.to_string());
     rec.set_command(&format!("{name} {}", short_args(args)));
     rec.set_env("cwd", &req.ws());
@@ -60,15 +83,12 @@ pub async fn stream_ex(bin: &str, args: &[String], req: &RunRequest, rec: &RunRe
     for (k, v) in env { environment.insert(k.to_string(), v.to_string()); }
     let opts = RunOptions { cwd: Some(req.workspace.clone()), env: environment, stdin, timeout_secs: Some(req.timeout_secs) };
     let (r1, r2) = (rec.clone(), rec.clone());
-    let out: shell::LineCallback = Box::new(move |line: &str| { r1.first_byte(); r1.raw("stdout", line); on_line(line); });
-    let err_cb: shell::LineCallback = Box::new(move |line: &str| { r2.raw("stderr", line); on_err(line); });
-    let result = match stop {
-        Some(rx) => shell::run_streaming_cancel(bin, args, opts, rx, Some(out), Some(err_cb)).await,
-        None => shell::run_streaming(bin, args, opts, Some(out), Some(err_cb)).await,
-    };
+    (opts, Box::new(move |line: &str| { r1.first_byte(); r1.raw("stdout", line); on_line(line); }), Box::new(move |line: &str| { r2.raw("stderr", line); on_err(line); }))
+}
+
+fn record_exit(rec: &RunRecorder, result: &ProcessResult) {
     rec.set_exit_code(result.exit_code);
     if let Some(l) = &result.launch_error { rec.event("error", "Launch failed", Some(l)); }
-    result
 }
 
 pub fn failure(name: &str, r: &ProcessResult) -> ExecError {
@@ -81,7 +101,7 @@ pub fn failure(name: &str, r: &ProcessResult) -> ExecError {
     err(format!("{name} exited with code {}{}", r.exit_code, if tail.is_empty() { String::new() } else { format!(":\n{tail}") }))
 }
 
-fn parse(line: &str) -> Option<Value> { serde_json::from_str::<Value>(line).ok().filter(|v| v.is_object()) }
+pub(crate) fn parse(line: &str) -> Option<Value> { serde_json::from_str::<Value>(line).ok().filter(|v| v.is_object()) }
 
 fn model_opt(req: &RunRequest) -> Option<String> { (req.agent.model != "default").then(|| req.agent.model.clone()) }
 
@@ -99,7 +119,7 @@ fn render(v: Option<&Value>) -> String { v.map(crate::recorder::render_json).unw
 /// What the Claude parser needs from the request.
 #[derive(Clone)]
 pub struct CliCtx { pub workspace: String, pub model: Option<String> }
-impl CliCtx { fn of(req: &RunRequest) -> Self { CliCtx { workspace: req.ws(), model: model_opt(req) } } }
+impl CliCtx { pub(crate) fn of(req: &RunRequest) -> Self { CliCtx { workspace: req.ws(), model: model_opt(req) } } }
 
 #[derive(Default)]
 pub struct ClaudeState {
@@ -118,6 +138,8 @@ pub struct ClaudeState {
 /// The claude argument list for a request.
 pub fn claude_args(req: &RunRequest) -> Vec<String> {
     let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"].iter().map(|s| s.to_string()).collect();
+    // Keeps reading the user's messages while it works, and prints each one back once the model has it.
+    if req.steer.is_some() { args.extend(["--input-format", "stream-json", "--replay-user-messages"].iter().map(|s| s.to_string())); }
     if let Some(sid) = &req.resume_session_id { args.extend(["--resume".into(), sid.clone()]); }
     if let Some(m) = model_opt(req) { args.extend(["--model".into(), m]); }
     if let Some(e) = &req.effort { args.extend(["--effort".into(), e.clone()]); }
@@ -180,9 +202,12 @@ pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> 
     let (s2, r2, ctx) = (st.clone(), rec.clone(), CliCtx::of(req));
     // MCP_TOOL_TIMEOUT (ms): Claude Code waits for the approval tool while the user reads the permission card.
     let mcp_wait = (gateway::WAIT * 1000).to_string();
-    let result = stream(&bin, &args, req, rec, Some(req.prompt.clone()), &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"), ("MCP_TOOL_TIMEOUT", &mcp_wait)], move |line| {
-        if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx); }
-    }).await;
+    let env = [("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"), ("MCP_TOOL_TIMEOUT", mcp_wait.as_str())];
+    let on_event = move |line: &str| { let ev = parse(line)?; s2.lock().handle(&ev, &r2, &ctx); Some(ev) };
+    let result = match &req.steer {
+        Some(steer) => claude_live(&bin, &args, req, rec, steer, &env, on_event).await,
+        None => stream(&bin, &args, req, rec, Some(req.prompt.clone()), &env, move |line| { on_event(line); }).await,
+    };
     rec.close_open_tools("no result (interrupted or denied)");
     super::agent_loop::set_generation_from_calls(rec);
     if result.cancelled { return Err(ExecError::Cancelled); }
@@ -190,6 +215,45 @@ pub async fn claude_code(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> 
     if st.is_error { return Err(err(st.error_text.clone().unwrap_or_else(|| "Claude Code reported an error".into()))); }
     if !result.succeeded() && st.final_answer.is_none() { return Err(failure("Claude Code", &result)); }
     Ok(())
+}
+
+/// A user message for `--input-format stream-json`.
+fn claude_message(text: &str, id: &str) -> String {
+    format!("{}\n", json!({"type": "user", "uuid": id, "message": {"role": "user", "content": [{"type": "text", "text": text}]}}))
+}
+
+/// Runs the turn with Claude Code's input left open, so the user's notes reach it between tool calls. The input closes
+/// (and Claude Code exits) at the first result with no note on its way; a note that lands just as the turn ends gets its
+/// own short turn first.
+async fn claude_live(bin: &str, args: &[String], req: &RunRequest, rec: &RunRecorder, steer: &super::steer::Steer, env: &[(&str, &str)],
+                     mut on_event: impl FnMut(&str) -> Option<Value> + Send + 'static) -> ProcessResult {
+    /// How long a note may stay unconfirmed after a result before it goes back to be sent as the next message.
+    const LATE: std::time::Duration = std::time::Duration::from_secs(30);
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let _ = tx.send(claude_message(&req.prompt, &uuid::Uuid::new_v4().to_string()));
+    let (result_tx, mut result_rx) = tokio::sync::watch::channel(());
+    let (s2, r2) = (steer.clone(), rec.clone());
+    let process = stream_live(bin, args, req, rec, rx, env, move |line| {
+        let Some(ev) = on_event(line) else { return };
+        match j::s(&ev, "type") {
+            Some("user") => { if let Some(id) = j::s(&ev, "uuid") { s2.ack(id, &r2); } }
+            Some("result") => { let _ = result_tx.send(()); }
+            _ => {}
+        }
+    }, None);
+    let feed = async move {
+        let mut late: Option<tokio::time::Instant> = None;
+        loop {
+            tokio::select! {
+                n = steer.next() => { let _ = tx.send(claude_message(&n.text, &n.id)); }
+                Ok(()) = result_rx.changed() => { if steer.in_flight() { late = Some(tokio::time::Instant::now() + LATE); } else { break; } }
+                _ = async { match late { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => { if steer.in_flight() { break; } late = None; }
+            }
+        }
+        drop(tx);
+        std::future::pending::<ProcessResult>().await
+    };
+    tokio::select! { r = process => r, r = feed => r }
 }
 
 impl ClaudeState {
@@ -339,7 +403,9 @@ impl ClaudeState {
                                                         cache_read: Some(j::i(u, "cache_read_input_tokens").unwrap_or(0)), cache_write: Some(j::i(u, "cache_creation_input_tokens").unwrap_or(0)) }, false),
                 }
                 if let Some(c) = j::f(ev, "total_cost_usd") { rec.set_cost(c, "Claude Code (list price)"); }
-                self.final_answer = j::s(ev, "result").map(String::from).filter(|r| !r.trim().is_empty()).or_else(|| self.compact_summary.clone());
+                // A note that arrived as the turn ended gets a second result: the answer is both.
+                let said = j::s(ev, "result").map(String::from).filter(|r| !r.trim().is_empty()).or_else(|| self.compact_summary.clone());
+                self.final_answer = match (self.final_answer.take(), said) { (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")), (a, b) => b.or(a) };
                 if let Some(f) = &self.final_answer { rec.set_final_answer(f); }
                 if let Some(t) = j::i(ev, "num_turns") { rec.set_env("turns", &t.to_string()); }
                 if let Some(t) = j::i(ev, "duration_api_ms") { rec.set_env("api time", &format!("{t} ms")); }
@@ -385,6 +451,18 @@ pub fn codex_args(req: &RunRequest) -> (Vec<String>, &'static str) {
         a.push(req.ws());
         a
     };
+    args.extend(codex_config(req));
+    if let Some(m) = model_opt(req) { args.extend(["-m".into(), m]); }
+    if let Some(e) = &req.effort { args.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]); }
+    for f in &req.image_files { args.extend(["-i".into(), f.clone()]); }
+    if let Some(sid) = &req.resume_session_id { args.push(sid.clone()); }
+    args.push("-".into());
+    (args, sandbox)
+}
+
+/// Config overrides every way of running Codex needs: the sandbox's network and folders, and the connector gateway.
+pub fn codex_config(req: &RunRequest) -> Vec<String> {
+    let mut args: Vec<String> = vec![];
     // The workspace-write sandbox blocks the network by default, so `npm install` and friends fail.
     if req.permission == PermissionMode::WorkspaceWrite {
         args.extend(["-c".into(), "sandbox_workspace_write.network_access=true".into()]);
@@ -398,12 +476,7 @@ pub fn codex_args(req: &RunRequest) -> (Vec<String>, &'static str) {
             args.extend(["-c".into(), format!("mcp_servers.{}.{k}={v}", gateway::NAME)]);
         }
     }
-    if let Some(m) = model_opt(req) { args.extend(["-m".into(), m]); }
-    if let Some(e) = &req.effort { args.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]); }
-    for f in &req.image_files { args.extend(["-i".into(), f.clone()]); }
-    if let Some(sid) = &req.resume_session_id { args.push(sid.clone()); }
-    args.push("-".into());
-    (args, sandbox)
+    args
 }
 
 #[derive(Default)]
@@ -420,6 +493,8 @@ impl CodexState {
         self.close(rec);
         self.call = Some(rec.api_start_full("Model request (inferred)", "POST", "codex → Responses API", ctx.model.as_deref(), true));
     }
+    /// Text started arriving (only the app server streams it).
+    pub(crate) fn first_token(&self, rec: &RunRecorder) { if let Some(c) = self.call { rec.api_first_token(c); } }
     fn close(&mut self, rec: &RunRecorder) { if let Some(c) = self.call.take() { rec.api_end(c, None, None, None, None); } }
 
     pub fn handle(&mut self, ev: &Value, rec: &RunRecorder, ctx: &CliCtx) {
@@ -437,13 +512,15 @@ impl CodexState {
             "item.completed" => {
                 let it = j::obj(ev, "item");
                 let ty = j::s(it, "type").unwrap_or("");
+                // Text that arrived piece by piece is in the recorder already.
+                let streamed = j::b(it, "streamed") == Some(true);
                 if ty == "reasoning" {
-                    if let Some(c) = self.call { rec.api_first_token(c); }
-                    rec.append_thinking(&format!("{}\n\n", j::s(it, "text").unwrap_or("").trim()));
+                    self.first_token(rec);
+                    rec.append_thinking(&format!("{}\n\n", if streamed { "" } else { j::s(it, "text").unwrap_or("").trim() }));
                 } else if ty == "agent_message" {
-                    if let Some(c) = self.call { rec.api_first_token(c); }
+                    self.first_token(rec);
                     self.last_message = j::s(it, "text").unwrap_or("").to_string();
-                    rec.append_text(&format!("{}\n\n", self.last_message));
+                    rec.append_text(&format!("{}\n\n", if streamed { "" } else { &self.last_message }));
                 } else if CODEX_TOOL_ITEMS.contains(&ty) {
                     codex_start_tool(it, rec);
                     codex_end_tool(it, rec, ctx);
@@ -540,11 +617,18 @@ async fn codex_once(req: &RunRequest, rec: &RunRecorder) -> ExecResult<()> {
     rec.set_env("agent", "Codex CLI");
     rec.set_env("sandbox", sandbox);
     let st = Arc::new(Mutex::new(CodexState::default()));
-    let (s2, r2, ctx) = (st.clone(), rec.clone(), CliCtx::of(req));
-    let stdin = if req.resume_session_id.is_none() { req.combined_prompt() } else { req.prompt.clone() };
-    let result = stream(&bin, &args, req, rec, Some(stdin), &[], move |line| {
-        if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx); }
-    }).await;
+    // Chats go through the app server, which takes the user's notes mid-turn; `codex exec` does the rest.
+    let live = match &req.steer { Some(steer) => super::codex_live::run(&bin, req, rec, steer, st.clone()).await, None => None };
+    let result = match live {
+        Some(r) => r,
+        None => {
+            let (s2, r2, ctx) = (st.clone(), rec.clone(), CliCtx::of(req));
+            let stdin = if req.resume_session_id.is_none() { req.combined_prompt() } else { req.prompt.clone() };
+            stream(&bin, &args, req, rec, Some(stdin), &[], move |line| {
+                if let Some(ev) = parse(line) { s2.lock().handle(&ev, &r2, &ctx); }
+            }).await
+        }
+    };
     let mut st = st.lock();
     st.close(rec);
     rec.close_open_tools("no result");
@@ -1317,5 +1401,33 @@ mod tests {
         println!("calls={} first_token_ms={:?} raw_lines={}", run.api_calls.len(), run.first_token_ms, run.raw_lines.len());
         assert_eq!(run.status, RunStatus::Succeeded);
         assert_eq!(run.final_answer.as_deref().map(str::trim), Some("pong"));
+    }
+
+    /// Real turns with a note sent mid-way, on the CLIs installed here (uses a little of the account's limits):
+    /// `STEER_AGENT=claude|codex cargo test -p tensile-core live_note -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_note_reaches_a_working_agent() {
+        let codex = std::env::var("STEER_AGENT").is_ok_and(|v| v == "codex");
+        let model = std::env::var("STEER_MODEL").unwrap_or_else(|_| if codex { "default" } else { "haiku" }.into());
+        let agent = if codex { AgentDescriptor::new("codex", "Codex", "Codex CLI", crate::model::AgentKind::CliAgent, crate::model::Backend::Codex, &model, "codex") }
+                    else { AgentDescriptor::new("claude", "Claude", "Claude Code", crate::model::AgentKind::CliAgent, crate::model::Backend::ClaudeCode, &model, "claude-code") };
+        let ws = tempfile::tempdir().unwrap();
+        let mut r = RunRequest::new(agent.clone(), "Run `sleep 4`, then `echo hi > note.txt`, as two separate shell commands. Then reply with one short sentence that names the word I gave you.".into(),
+                                    Some("Be brief.".into()), ws.path().to_path_buf(), PermissionMode::WorkspaceWrite);
+        let steer = super::super::steer::Steer::new();
+        r.steer = Some(steer.clone());
+        r.resume_session_id = std::env::var("STEER_RESUME").ok();
+        let rec = RunRecorder::new(crate::model::Run::new(crate::model::RunKind::Task, "t", "p", "p", None, agent, &ws.path().to_string_lossy(), None, None, PermissionMode::WorkspaceWrite));
+        let s2 = steer.clone();
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_secs(5)).await; s2.send("The word is BANANA."); });
+        let t = std::time::Instant::now();
+        super::super::execute(r, rec.clone()).await;
+        let run = rec.snapshot();
+        println!("{:?} in {:.1}s, error {:?}, exit {:?}\nanswer: {:?}\ntext: {:?}\nusage: {:?}\nenv: {:?}\ntools: {:?}\nevents: {:?}", run.status, t.elapsed().as_secs_f64(), run.error, run.exit_code, run.answer(), run.text, run.usage,
+                 run.environment, run.tool_calls.iter().map(|c| (&c.name, &c.input, c.is_error)).collect::<Vec<_>>(), run.events.iter().map(|e| (&e.kind, &e.title)).collect::<Vec<_>>());
+        assert_eq!(run.status, crate::model::RunStatus::Succeeded);
+        assert!(run.answer().contains("BANANA") && steer.finish().is_empty());
+        assert_eq!(std::fs::read_to_string(ws.path().join("note.txt")).unwrap().trim(), "hi");
     }
 }

@@ -148,25 +148,32 @@ pub type LineCallback = Box<dyn FnMut(&str) + Send>;
 /// group.
 pub async fn run(program: &str, args: &[String], opts: RunOptions,
                  on_stdout: Option<Box<dyn FnMut(&str) + Send>>, on_stderr: Option<Box<dyn FnMut(&str) + Send>>) -> ProcessResult {
-    run_inner(program, args, opts, on_stdout, on_stderr, None, true).await
+    run_inner(program, args, opts, on_stdout, on_stderr, None, true, None).await
 }
 
 /// Like `run`, but also stops (and reports `cancelled`) when `cancel` turns true.
 pub async fn run_with_cancel(program: &str, args: &[String], opts: RunOptions, cancel: tokio::sync::watch::Receiver<bool>,
                              on_stdout: Option<LineCallback>, on_stderr: Option<LineCallback>) -> ProcessResult {
-    run_inner(program, args, opts, on_stdout, on_stderr, Some(cancel), true).await
+    run_inner(program, args, opts, on_stdout, on_stderr, Some(cancel), true, None).await
 }
 
 /// Streams stdout to the callback without keeping it in the result (agent CLIs print megabytes of JSON).
 pub async fn run_streaming(program: &str, args: &[String], opts: RunOptions,
                            on_stdout: Option<LineCallback>, on_stderr: Option<LineCallback>) -> ProcessResult {
-    run_inner(program, args, opts, on_stdout, on_stderr, None, false).await
+    run_inner(program, args, opts, on_stdout, on_stderr, None, false, None).await
 }
 
 /// `run_streaming` that also stops (and reports `cancelled`) when `cancel` turns true.
 pub async fn run_streaming_cancel(program: &str, args: &[String], opts: RunOptions, cancel: tokio::sync::watch::Receiver<bool>,
                                   on_stdout: Option<LineCallback>, on_stderr: Option<LineCallback>) -> ProcessResult {
-    run_inner(program, args, opts, on_stdout, on_stderr, Some(cancel), false).await
+    run_inner(program, args, opts, on_stdout, on_stderr, Some(cancel), false, None).await
+}
+
+/// `run_streaming_cancel` for a program that is talked to while it runs: each string from `input` goes to its stdin at
+/// once, and stdin closes when the sender is dropped.
+pub async fn run_live(program: &str, args: &[String], opts: RunOptions, cancel: Option<tokio::sync::watch::Receiver<bool>>,
+                      input: tokio::sync::mpsc::UnboundedReceiver<String>, on_stdout: Option<LineCallback>, on_stderr: Option<LineCallback>) -> ProcessResult {
+    run_inner(program, args, opts, on_stdout, on_stderr, cancel, false, Some(input)).await
 }
 
 /// Run and collect output.
@@ -205,13 +212,15 @@ async fn wait_cancel(cancel: &mut Option<tokio::sync::watch::Receiver<bool>>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_inner(program: &str, args: &[String], opts: RunOptions, on_stdout: Option<LineCallback>, on_stderr: Option<LineCallback>,
-                   mut cancel: Option<tokio::sync::watch::Receiver<bool>>, keep_stdout: bool) -> ProcessResult {
+                   mut cancel: Option<tokio::sync::watch::Receiver<bool>>, keep_stdout: bool,
+                   live: Option<tokio::sync::mpsc::UnboundedReceiver<String>>) -> ProcessResult {
     let resolved = if program.starts_with('/') { program.to_string() } else { which(program).unwrap_or_else(|| program.to_string()) };
     let mut cmd = tokio::process::Command::new(&resolved);
     cmd.args(args).env_clear().envs(child_env(&opts.env))
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-        .stdin(if opts.stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+        .stdin(if opts.stdin.is_some() || live.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
         .process_group(0);
     // PWD must match the directory: tools such as OpenCode take their project root from $PWD, and an inherited one
     // (the app's or the terminal's) made them work in, and refuse files outside, the wrong folder.
@@ -227,9 +236,13 @@ async fn run_inner(program: &str, args: &[String], opts: RunOptions, on_stdout: 
     let err_store = Arc::new(Mutex::new(String::new()));
     let mut out_task = child.stdout.take().map(|o| tokio::spawn(pump(o, out_store.clone(), STDOUT_CAP, keep_stdout, on_stdout)));
     let mut err_task = child.stderr.take().map(|e| tokio::spawn(pump(e, err_store.clone(), STDERR_CAP, true, on_stderr)));
-    if let (Some(input), Some(mut sin)) = (opts.stdin.clone(), child.stdin.take()) {
+    if let Some(mut sin) = child.stdin.take() {
+        let first = opts.stdin.clone();
         tokio::spawn(async move {
-            let _ = sin.write_all(input.as_bytes()).await;
+            if let Some(input) = first { let _ = sin.write_all(input.as_bytes()).await; }
+            if let Some(mut live) = live {
+                while let Some(s) = live.recv().await { if sin.write_all(s.as_bytes()).await.is_err() || sin.flush().await.is_err() { break; } }
+            }
             let _ = sin.shutdown().await;
         });
     }
@@ -299,6 +312,22 @@ mod tests {
         let r = run("/bin/sh", &["-c".into(), "read x; echo \"$x $FOO [${NODE_ENV:-unset}]\"".into()],
                     RunOptions { stdin: Some("hello\n".into()), env, ..Default::default() }, None, None).await;
         assert_eq!(r.stdout.trim(), "hello bar [unset]");
+    }
+
+    #[tokio::test]
+    async fn live_input_reaches_a_running_program() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let l2 = lines.clone();
+        tx.send("one\n".into()).unwrap();
+        let mut tx = Some(tx);
+        // `cat` echoes each line; the second goes in after the first came back, and dropping the sender ends it.
+        let r = run_live("/bin/cat", &[], RunOptions { timeout_secs: Some(10.0), ..Default::default() }, None, rx, Some(Box::new(move |l| {
+            l2.lock().push(l.to_string());
+            if l == "one" { let _ = tx.as_ref().unwrap().send("two\n".into()); } else { tx = None; }
+        })), None).await;
+        assert!(r.succeeded(), "{r:?}");
+        assert_eq!(*lines.lock(), ["one", "two"]);
     }
 
     #[tokio::test]

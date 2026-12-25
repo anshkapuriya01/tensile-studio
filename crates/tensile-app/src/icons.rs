@@ -11,7 +11,7 @@ pub enum Ic {
     Play, Stop, Close, Popout, Copy, Trash, Plus, Minus, Clone, Terminal, Package, Folder, Branch, Compact,
     Search, ChevronDown, Check, Phone, Home, Sliders, Globe, Image, Mic,
     External, Key, BookOpen, Info, Download, Music, Film, FileText, Pause, Volume, VolumeX, Chart, Shield, Bot, Bulb,
-    Expand, ChevronLeft, ChevronRight, Plug,
+    Expand, ChevronLeft, ChevronRight, Plug, Clock, Link, Unlink, Shirt,
 }
 
 /// The old text glyph for an icon button, if it has a drawn icon.
@@ -47,6 +47,10 @@ pub fn from_glyph(g: &str) -> Option<Ic> {
         "⊞" => Ic::Plus,
         "⑂" => Ic::Clone,
         "📎" => Ic::Paperclip,
+        "⏱" => Ic::Clock,
+        "🔗" => Ic::Link,
+        "⛓" => Ic::Unlink,
+        "↩" => Ic::Pen,
         _ => return None,
     })
 }
@@ -282,6 +286,19 @@ pub fn paint_xf(p: &Painter, rect: Rect, ic: Ic, color: Color32, xf: Xf) {
             seg((9.0, 2.0), (9.0, 8.0)); seg((15.0, 2.0), (15.0, 8.0)); seg((12.0, 17.0), (12.0, 22.0));
             line(&[(6.0, 13.0), (6.0, 8.0), (18.0, 8.0), (18.0, 13.0)]); arc((14.0, 13.0), 4.0, 0.0, PI * 0.5); arc((10.0, 13.0), 4.0, PI * 0.5, PI); seg((10.0, 17.0), (14.0, 17.0));
         }
+        Ic::Clock => { arc((12.0, 12.0), 10.0, 0.0, TAU); line(&[(12.0, 6.0), (12.0, 12.0), (16.0, 14.0)]); }
+        Ic::Link => {
+            line(&[(9.0, 17.0), (7.0, 17.0)]); arc((7.0, 12.0), 5.0, PI * 0.5, PI * 1.5); line(&[(7.0, 7.0), (9.0, 7.0)]);
+            line(&[(15.0, 7.0), (17.0, 7.0)]); arc((17.0, 12.0), 5.0, -PI * 0.5, PI * 0.5); line(&[(17.0, 17.0), (15.0, 17.0)]); seg((8.0, 12.0), (16.0, 12.0));
+        }
+        Ic::Unlink => {
+            line(&[(9.0, 17.0), (7.0, 17.0)]); arc((7.0, 12.0), 5.0, PI * 0.5, PI * 1.5); line(&[(7.0, 7.0), (9.0, 7.0)]);
+            line(&[(15.0, 7.0), (17.0, 7.0)]); arc((17.0, 12.0), 5.0, -PI * 0.5, PI * 0.5); line(&[(17.0, 17.0), (15.0, 17.0)]); seg((12.0, 4.0), (12.0, 20.0));
+        }
+        Ic::Shirt => {
+            line(&[(8.0, 2.5), (3.0, 5.0), (2.0, 11.0), (6.0, 11.0), (6.0, 21.0), (18.0, 21.0), (18.0, 11.0), (22.0, 11.0), (21.0, 5.0), (16.0, 2.5)]);
+            arc((12.0, 2.5), 4.0, 0.0, PI);
+        }
         Ic::Expand => { line(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]); line(&[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]); seg((21.0, 3.0), (14.0, 10.0)); seg((3.0, 21.0), (10.0, 14.0)); }
         Ic::ChevronLeft => { line(&[(15.0, 18.0), (9.0, 12.0), (15.0, 6.0)]); }
         Ic::ChevronRight => { line(&[(9.0, 18.0), (15.0, 12.0), (9.0, 6.0)]); }
@@ -342,11 +359,12 @@ pub fn glyph(ui: &mut Ui, ic: Ic, size: f32, color: Color32) -> Response {
 pub fn at(p: &Painter, c: Pos2, size: f32, ic: Ic, color: Color32) { paint(p, Rect::from_center_size(c, vec2(size, size)), ic, color); }
 
 #[allow(dead_code)]
-pub const ALL: [Ic; 56] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
+pub const ALL: [Ic; 60] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
     Ic::PanelBottom, Ic::Paperclip, Ic::At, Ic::Play, Ic::Stop, Ic::Close, Ic::Popout, Ic::Copy, Ic::Trash, Ic::Plus, Ic::Minus, Ic::Clone, Ic::Terminal,
     Ic::Package, Ic::Folder, Ic::Branch, Ic::Compact, Ic::Search, Ic::ChevronDown, Ic::Check, Ic::Phone, Ic::Home,
     Ic::Sliders, Ic::Globe, Ic::Image, Ic::Mic, Ic::External, Ic::Key, Ic::BookOpen, Ic::Info, Ic::Download, Ic::Music, Ic::Film, Ic::FileText,
-    Ic::Pause, Ic::Volume, Ic::VolumeX, Ic::Chart, Ic::Shield, Ic::Bot, Ic::Bulb, Ic::Expand, Ic::ChevronLeft, Ic::ChevronRight, Ic::Plug];
+    Ic::Pause, Ic::Volume, Ic::VolumeX, Ic::Chart, Ic::Shield, Ic::Bot, Ic::Bulb, Ic::Expand, Ic::ChevronLeft, Ic::ChevronRight, Ic::Plug,
+    Ic::Clock, Ic::Link, Ic::Unlink, Ic::Shirt];
 
 /// Snapshot helper: every icon on a grid, to check them by eye.
 #[allow(dead_code)]

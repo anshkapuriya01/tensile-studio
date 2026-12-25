@@ -37,6 +37,7 @@ pub mod exec;
 pub mod usage;
 // project
 pub mod workspace;
+pub mod board;
 pub mod git;
 pub mod devserver;
 pub mod github;

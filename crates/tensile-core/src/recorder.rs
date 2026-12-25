@@ -257,6 +257,9 @@ impl RunRecorder {
         });
         self.close_thinking_if_open();
     }
+    /// Length of the text so far, and a way back to it (a model that drops a half-written message starts over).
+    pub fn text_len(&self) -> usize { self.inner.state.lock().run.text.len() }
+    pub fn truncate_text(&self, len: usize) { self.mutate(|st| if st.run.text.is_char_boundary(len.min(st.run.text.len())) { st.run.text.truncate(len) }); }
     pub fn append_thinking(&self, s: &str) {
         if s.is_empty() { return; }
         let t = self.rel();

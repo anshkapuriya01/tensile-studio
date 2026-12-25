@@ -353,6 +353,51 @@ pub fn codex_live() -> Option<CliQuota> {
     codex_quota_from_app_server(reply.get("result")?, Utc::now())
 }
 
+// MARK: - saved limit resets (Codex)
+
+/// A limit reset the account has saved up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedReset { pub id: String, pub title: Option<String>, pub expires_at: Option<DateTime<Utc>> }
+/// Codex accounts can save resets and use one to clear their current limits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedResets { pub count: i64, pub resets: Vec<SavedReset> }
+
+/// The saved resets in an `account/rateLimits/read` result; None when this Codex doesn't report them.
+pub fn saved_resets(result: &Value) -> Option<SavedResets> {
+    let r = result.get("rateLimitResetCredits").filter(|r| r.is_object())?;
+    let text = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from).filter(|s| !s.trim().is_empty());
+    let resets = r.get("credits").and_then(|c| c.as_array()).map(|a| a.iter()
+        .filter(|c| c.get("status").and_then(|s| s.as_str()).is_none_or(|s| s == "available"))
+        .filter_map(|c| Some(SavedReset { id: text(c, "id")?, title: text(c, "title").or_else(|| text(c, "description")), expires_at: date(c.get("expiresAt")) })).collect()).unwrap_or_default();
+    Some(SavedResets { count: r.get("availableCount").and_then(|c| c.as_i64()).unwrap_or(0), resets })
+}
+/// Asks Codex for the account's saved resets and its limits. Blocking.
+pub fn codex_resets() -> Result<SavedResets, String> {
+    let reply = codex_rpc("account/rateLimits/read", Value::Null, 15.0).ok_or("Codex didn't answer. Is it installed and signed in?")?;
+    if let Some(e) = rpc_error(&reply) { return Err(e); }
+    let result = reply.get("result").ok_or("Codex sent no limits.")?;
+    if let Some(q) = codex_quota_from_app_server(result, Utc::now()) { record_quota(&q); }
+    saved_resets(result).ok_or_else(|| "This version of Codex doesn't report saved resets. Update it in Library > Tools.".into())
+}
+/// Uses one saved reset (it can't be undone). `key` makes a repeated request count once. Blocking.
+pub fn use_codex_reset(id: Option<&str>, key: &str) -> Result<String, String> {
+    let mut p = serde_json::json!({"idempotencyKey": key});
+    if let Some(id) = id { p["creditId"] = id.into(); }
+    let reply = codex_rpc("account/rateLimitResetCredit/consume", p, 30.0).ok_or("Codex didn't answer, so the reset may or may not have been used. Check /resets again before retrying.")?;
+    reset_outcome(&reply)
+}
+fn rpc_error(reply: &Value) -> Option<String> { reply.get("error").filter(|e| !e.is_null()).map(|e| e.get("message").and_then(|m| m.as_str()).unwrap_or("Codex refused the request.").to_string()) }
+fn reset_outcome(reply: &Value) -> Result<String, String> {
+    if let Some(e) = rpc_error(reply) { return Err(e); }
+    match reply.pointer("/result/outcome").and_then(|o| o.as_str()) {
+        Some("reset") => Ok("Your Codex limits are reset.".into()),
+        Some("alreadyRedeemed") => Ok("That reset was already used; your limits are reset.".into()),
+        Some("nothingToReset") => Err("Nothing to reset right now, so the reset was kept.".into()),
+        Some("noCredit") => Err("There are no saved resets on this account.".into()),
+        _ => Err("Codex gave an answer Tensile doesn't know. Check /resets.".into()),
+    }
+}
+
 /// One request to `codex app-server` (JSON-RPC over stdio: initialize, initialized, then `method`); the whole reply
 /// (`result` or `error`), or None when Codex is missing or doesn't answer within `timeout_secs`. Blocking.
 pub fn codex_rpc(method: &str, params: Value, timeout_secs: f64) -> Option<Value> {
@@ -572,6 +617,23 @@ mod tests {
         let c = codex_quota_from_app_server(&r, now).unwrap();
         assert_eq!(c.windows.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["5-hour", "Weekly"]);
         assert_eq!((c.plan.as_deref(), c.status.as_deref()), (Some("plus"), Some("allowed")));
+    }
+
+    #[test]
+    fn saved_resets_and_what_using_one_did() {
+        // The shape codex-cli 0.179 sends.
+        let r = serde_json::json!({"rateLimits": {}, "rateLimitResetCredits": {"availableCount": 2, "credits": [
+            {"id": "c1", "status": "available", "resetType": "codex", "title": "Holiday reset", "grantedAt": 1798000000, "expiresAt": 1799000000},
+            {"id": "c2", "status": "redeemed", "resetType": "codex", "grantedAt": 1798000000}]}});
+        let s = saved_resets(&r).unwrap();
+        assert_eq!((s.count, s.resets.len(), s.resets[0].title.as_deref()), (2, 1, Some("Holiday reset")));
+        assert!(s.resets[0].expires_at.is_some());
+        assert_eq!(saved_resets(&serde_json::json!({"rateLimitResetCredits": {"availableCount": 0, "credits": null}})), Some(SavedResets::default()));
+        assert!(saved_resets(&serde_json::json!({"rateLimits": {}})).is_none());
+        let out = |o: &str| reset_outcome(&serde_json::json!({"result": {"outcome": o}}));
+        assert!(out("reset").is_ok() && out("alreadyRedeemed").is_ok());
+        assert!(out("nothingToReset").unwrap_err().contains("kept") && out("noCredit").is_err() && out("new").is_err());
+        assert_eq!(reset_outcome(&serde_json::json!({"error": {"message": "signed out"}})), Err("signed out".into()));
     }
 
     #[test]

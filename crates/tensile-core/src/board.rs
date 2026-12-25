@@ -1,0 +1,248 @@
+//! Linked chats and chats that wait for another one. One small file per project, `.tensile/board.json`, beside the runs
+//! (whose files stay as they are, so the Swift app reads them unchanged).
+//!
+//! Links: a group is a name and the ids of its chats; a chat is in one group at most, and a group with one chat left
+//! dissolves. Waiting chats: a prompt that starts a new chat once the chat it follows finishes its work. It may follow
+//! another waiting chat, which makes a queue; a chat that starts takes over the ones that were waiting for it. A waiting
+//! prompt can also go into the chat it follows (`here`), as that chat's next message.
+use crate::model::{Attachment, PermissionMode};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The environment key under which a run started by another chat keeps that chat's id.
+pub const STARTED_AFTER: &str = "startedAfter";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group { pub id: String, pub name: String, pub chats: Vec<String> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiting {
+    pub id: String,
+    /// The chat this one follows, or another waiting chat's id.
+    pub after: String,
+    pub prompt: String,
+    /// None = whatever agent the app picks when it starts.
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    /// The most this chat may do, as set when it was scheduled.
+    pub permission: PermissionMode,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    /// The next message in the chat it follows, instead of a new chat.
+    #[serde(default)]
+    pub here: bool,
+    pub created_at: DateTime<Utc>,
+    /// The chat it follows is done; it starts as soon as there is room.
+    #[serde(default)]
+    pub due: bool,
+    /// Why it hasn't started though the chat it follows ended ("stopped", "failed", "was deleted").
+    #[serde(default)]
+    pub held: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board { pub groups: Vec<Group>, pub waiting: Vec<Waiting> }
+
+fn new_id() -> String { uuid::Uuid::new_v4().simple().to_string()[..12].to_string() }
+
+impl Waiting {
+    pub fn new(after: &str, prompt: &str, agent_id: Option<String>, permission: PermissionMode, attachments: Vec<Attachment>) -> Waiting {
+        Waiting { id: format!("next-{}", new_id()), after: after.into(), prompt: prompt.into(), agent_id, permission, attachments, here: false, created_at: Utc::now(), due: false, held: None }
+    }
+}
+
+impl Board {
+    fn file(ws: &Path) -> PathBuf { ws.join(".tensile/board.json") }
+    pub fn load(ws: &Path) -> Board {
+        std::fs::read(Self::file(ws)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+    /// Writes the file whole, or removes it when there is nothing to keep.
+    pub fn save(&self, ws: &Path) -> std::io::Result<()> {
+        let file = Self::file(ws);
+        if *self == Board::default() { return match std::fs::remove_file(&file) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }; }
+        crate::workspace::prepare(ws);
+        let tmp = file.with_extension(format!("{}.tmp", new_id()));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, &file)
+    }
+
+    // MARK: links
+
+    pub fn group_of(&self, chat: &str) -> Option<&Group> { self.groups.iter().find(|g| g.chats.iter().any(|c| c == chat)) }
+
+    /// Links `chat` with `other`: it joins the other's group, else the other joins its group, else both start one called
+    /// `name`. Returns the group's id.
+    pub fn link(&mut self, chat: &str, other: &str, name: &str) -> Option<String> {
+        if chat == other { return None; }
+        if let Some(g) = self.group_of(other).map(|g| g.id.clone()) { self.join(chat, &g); return Some(g); }
+        if let Some(g) = self.group_of(chat).map(|g| g.id.clone()) { self.join(other, &g); return Some(g); }
+        let g = Group { id: new_id(), name: name.trim().to_string(), chats: vec![other.into(), chat.into()] };
+        let id = g.id.clone();
+        self.groups.push(g);
+        Some(id)
+    }
+    /// Moves a chat into a group (out of the one it was in).
+    pub fn join(&mut self, chat: &str, group: &str) {
+        if self.group_of(chat).is_some_and(|g| g.id == group) || !self.groups.iter().any(|g| g.id == group) { return; }
+        for g in &mut self.groups { if g.id != group { g.chats.retain(|c| c != chat); } else { g.chats.push(chat.into()); } }
+        self.tidy();
+    }
+    pub fn unlink(&mut self, chat: &str) { for g in &mut self.groups { g.chats.retain(|c| c != chat); } self.tidy(); }
+    pub fn ungroup(&mut self, group: &str) { self.groups.retain(|g| g.id != group); }
+    pub fn rename(&mut self, group: &str, name: &str) {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect::<String>();
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) { if !name.is_empty() { g.name = name; } }
+    }
+    fn tidy(&mut self) { self.groups.retain(|g| g.chats.len() > 1); }
+
+    // MARK: waiting chats
+
+    pub fn waiting_for<'a>(&'a self, chat: &'a str) -> impl Iterator<Item = &'a Waiting> { self.waiting.iter().filter(move |w| w.after == chat) }
+
+    /// The chat's next message, when one waits: it goes before anything that follows the chat.
+    pub fn next_here(&self, chat: &str) -> Option<&Waiting> { self.waiting.iter().find(|w| w.here && w.after == chat) }
+    /// The chat finished its work: the chats that wait for it may start. True when something does.
+    pub fn finished(&mut self, chat: &str) -> bool {
+        let mut any = false;
+        for w in self.waiting.iter_mut().filter(|w| w.after == chat && !w.here) { w.due = true; w.held = None; any = true; }
+        any
+    }
+    /// The chat ended without finishing: what waits for it keeps waiting, and says why.
+    pub fn hold(&mut self, chat: &str, why: &str) -> bool {
+        let mut any = false;
+        for w in self.waiting.iter_mut().filter(|w| w.after == chat && !w.due) { w.held = Some(why.into()); any = true; }
+        any
+    }
+    /// One waiting chat couldn't start: it stays, with the reason, until the user starts or removes it.
+    pub fn hold_one(&mut self, id: &str, why: &str) {
+        if let Some(w) = self.waiting.iter_mut().find(|w| w.id == id) { w.due = false; w.held = Some(why.into()); }
+    }
+    /// After a restart nothing starts by itself: chats whose predecessor isn't working any more wait for the user.
+    pub fn reopened(&mut self, live: impl Fn(&str) -> bool) -> bool {
+        let ids: Vec<String> = self.waiting.iter().map(|w| w.id.clone()).collect();
+        let mut any = false;
+        for w in self.waiting.iter_mut().filter(|w| !live(&w.after) && !ids.contains(&w.after) && (w.due || w.held.is_none())) {
+            w.due = false; w.held = Some("ended while Tensile was closed".into()); any = true;
+        }
+        any
+    }
+    /// The next chat whose turn it is.
+    pub fn next_due(&self) -> Option<&Waiting> { self.waiting.iter().find(|w| w.due) }
+    /// A waiting chat started as `chat`: chats that waited for it now follow the real one.
+    pub fn started(&mut self, id: &str, chat: &str) -> Option<Waiting> {
+        let i = self.waiting.iter().position(|w| w.id == id)?;
+        let gone = self.waiting.remove(i);
+        for w in self.waiting.iter_mut().filter(|w| w.after == id) { w.after = chat.into(); }
+        Some(gone)
+    }
+    /// Removes a waiting chat; the ones behind it move up.
+    pub fn cancel(&mut self, id: &str) -> Option<Waiting> {
+        let i = self.waiting.iter().position(|w| w.id == id)?;
+        let gone = self.waiting.remove(i);
+        for w in self.waiting.iter_mut().filter(|w| w.after == id) { w.after = gone.after.clone(); w.due = gone.due; w.held = gone.held.clone(); }
+        Some(gone)
+    }
+    /// A chat was deleted: it leaves its group, and chats waiting for it are held until the user starts or removes them.
+    pub fn forget(&mut self, chat: &str) { self.unlink(chat); self.hold(chat, "was deleted"); }
+}
+
+/// What a chat started by another is told about it, after the user's own prompt.
+pub fn handover(title: &str, answer: &str) -> String {
+    const MOST: usize = 12_000;
+    let mut a: String = answer.trim().chars().take(MOST).collect();
+    if a.len() < answer.trim().len() { a.push_str("\n… (cut)"); }
+    if a.is_empty() { return String::new(); }
+    format!("\n\n# The chat before this one\nThis chat was scheduled to start when the chat \"{title}\" finished. Its closing report, for context (the message above is the task):\n<previous_chat>\n{a}\n</previous_chat>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(after: &str, prompt: &str) -> Waiting { Waiting::new(after, prompt, None, PermissionMode::WorkspaceWrite, vec![]) }
+
+    #[test]
+    fn linking_joins_makes_and_dissolves_groups() {
+        let mut b = Board::default();
+        assert!(b.link("a", "a", "x").is_none());
+        let g = b.link("b", "a", "Login").unwrap();
+        assert_eq!(b.link("c", "b", "ignored"), Some(g.clone()));
+        assert_eq!(b.link("a", "d", "ignored"), Some(g.clone()), "a chat without a group joins the other's");
+        assert_eq!(b.groups, vec![Group { id: g.clone(), name: "Login".into(), chats: ["a", "b", "c", "d"].map(String::from).to_vec() }]);
+        let h = b.link("e", "f", "Other").unwrap();
+        b.join("a", &h);
+        assert_eq!((b.group_of("a").unwrap().id.clone(), b.groups[0].chats.len()), (h.clone(), 3));
+        b.rename(&h, "  New   name ");
+        b.rename(&h, "   ");
+        assert_eq!(b.group_of("a").unwrap().name, "New name");
+        b.unlink("a"); b.unlink("e");
+        assert!(b.group_of("f").is_none(), "one chat isn't a group");
+        b.ungroup(&g);
+        assert!(b.groups.is_empty());
+    }
+
+    #[test]
+    fn waiting_chats_follow_in_order() {
+        let mut b = Board::default();
+        let (one, two) = (w("chat1", "write tests"), w("", "then docs"));
+        let two = Waiting { after: one.id.clone(), ..two };
+        b.waiting = vec![one.clone(), two.clone(), w("other", "x")];
+        assert!(b.next_due().is_none() && !b.finished("nobody"));
+        assert!(b.hold("chat1", "stopped") && b.waiting[0].held.as_deref() == Some("stopped"));
+        assert!(b.finished("chat1"));
+        assert_eq!(b.next_due().map(|x| (x.id.as_str(), x.held.is_none())), Some((one.id.as_str(), true)));
+        b.started(&one.id, "chat2").unwrap();
+        assert!(b.next_due().is_none(), "the second waits for the first's own work");
+        assert_eq!(b.waiting_for("chat2").map(|x| x.prompt.as_str()).collect::<Vec<_>>(), ["then docs"]);
+        b.forget("chat2");
+        assert_eq!(b.waiting[0].held.as_deref(), Some("was deleted"));
+        // Removing one from the middle keeps the queue together.
+        let mut b = Board { waiting: vec![one.clone(), two], ..Default::default() };
+        b.finished("chat1");
+        b.cancel(&one.id);
+        assert_eq!((b.waiting[0].after.as_str(), b.waiting[0].due), ("chat1", true));
+        // Reopening the app starts nothing by itself, and leaves chats behind a working one alone.
+        b.waiting.push(w("live", "z"));
+        assert!(b.reopened(|c| c == "live"));
+        assert_eq!(b.waiting.iter().map(|w| (w.due, w.held.is_some())).collect::<Vec<_>>(), [(false, true), (false, false)]);
+        assert!(!b.reopened(|c| c == "live"), "nothing left to change");
+    }
+
+    #[test]
+    fn the_next_message_goes_before_the_next_chat() {
+        let mut b = Board { waiting: vec![w("chat", "a new chat"), Waiting { here: true, ..w("chat", "same chat") }], ..Default::default() };
+        assert_eq!(b.next_here("chat").map(|w| w.prompt.clone()).as_deref(), Some("same chat"));
+        b.finished("chat");
+        assert_eq!(b.waiting.iter().map(|w| w.due).collect::<Vec<_>>(), [true, false], "a message is sent, never started as a chat");
+        let id = b.waiting[0].id.clone();
+        b.hold_one(&id, "no agent");
+        assert!(b.next_due().is_none() && b.waiting[0].held.as_deref() == Some("no agent"));
+    }
+
+    #[test]
+    fn saved_per_project_and_gone_when_empty() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(Board::load(d.path()), Board::default());
+        let mut b = Board::default();
+        b.link("b", "a", "Login");
+        b.waiting.push(w("a", "next"));
+        b.save(d.path()).unwrap();
+        assert_eq!(Board::load(d.path()), b);
+        assert!(!std::fs::read_dir(d.path().join(".tensile")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")), "no temporary file left");
+        Board::default().save(d.path()).unwrap();
+        Board::default().save(d.path()).unwrap();
+        assert!(!d.path().join(".tensile/board.json").exists());
+        std::fs::write(d.path().join(".tensile/board.json"), "{ broken").unwrap();
+        assert_eq!(Board::load(d.path()), Board::default());
+    }
+
+    #[test]
+    fn the_handover_is_cut_and_never_empty() {
+        assert_eq!(handover("T", "  "), "");
+        let h = handover("Login", &"é".repeat(20_000));
+        assert!(h.contains("\"Login\"") && h.contains("(cut)") && h.chars().count() < 12_400);
+    }
+}

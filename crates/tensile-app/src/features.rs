@@ -21,6 +21,21 @@ pub struct Overlays {
     pub palette_scroll: bool,
     pub guide: bool,
     pub first_run: bool,
+    /// Working and waiting chats (/tasks).
+    pub tasks: bool,
+    /// Dressing up the character on the message box (/pet).
+    pub pet: bool,
+    /// Codex's saved limit resets (/resets).
+    pub resets: Option<Resets>,
+}
+
+/// The saved-resets sheet: what Codex answered, and the reset the user is about to use.
+#[derive(Default)]
+pub struct Resets {
+    pub found: Option<Result<tc::usage::SavedResets, String>>,
+    /// Chosen, waiting for "Yes": its id (None = Codex picks) under a key that makes a retry count once.
+    pub confirm: Option<(Option<String>, String)>,
+    pub using: bool,
 }
 
 /// The suggested agent for the composer text: computed off the UI thread, debounced while typing.

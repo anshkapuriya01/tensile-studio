@@ -3,7 +3,7 @@
 //! loop continues until the model answers without calling a tool. Port of Agent/AgentLoop.swift.
 use super::http::{self, openai_messages, openai_usage, post_json, sse_data, stream_lines, ANTHROPIC_VERSION};
 use super::tools::{self, ToolContext, ToolOutput};
-use super::{err, j, ExecError, ExecResult, RunRequest};
+use super::{err, j, steer, ExecError, ExecResult, RunRequest};
 use crate::model::{AgentKind, TokenUsage};
 use crate::recorder::{RunRecorder, ThinkSplitter, UsagePatch};
 use serde_json::{json, Map, Value};
@@ -235,6 +235,10 @@ pub async fn openai(req: &RunRequest, rec: &RunRecorder, base: &str, model: &str
             parts.extend(images.iter().map(|(_, i)| json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", i.mime, super::b64(&i.data))}})));
             messages.push(json!({"role": "user", "content": parts}));
         }
+        // What the user said meanwhile goes in with the tool results. (A note that arrives after the last tool call goes
+        // out as the next message.)
+        let notes = req.steer.as_ref().map(|s| s.take(rec)).unwrap_or_default();
+        if !notes.is_empty() { messages.push(json!({"role": "user", "content": steer::for_model(&notes)})); }
     }
     if req.agent.kind == AgentKind::Local { rec.set_cost(0.0, "local"); }
     // The last step's text is the answer; when it wrote none, the steps stand in.
@@ -423,6 +427,9 @@ pub async fn anthropic(req: &RunRequest, rec: &RunRecorder, key: &str) -> ExecRe
             };
             results.push(r);
         }
+        // What the user said meanwhile goes in with the tool results (text after them, as the API asks).
+        let notes = req.steer.as_ref().map(|s| s.take(rec)).unwrap_or_default();
+        if !notes.is_empty() { results.push(json!({"type": "text", "text": steer::for_model(&notes)})); }
         messages.push(json!({"role": "user", "content": results}));
     }
     let fin = last_text.trim();
@@ -656,6 +663,37 @@ pub(crate) mod tests {
         assert_eq!(run.api_calls.len(), 121);
         assert_eq!(run.tool_calls.len(), 120);
         assert_eq!(run.final_answer.as_deref(), Some("All done."));
+    }
+
+    /// A note left while tools run goes in with their results; one left after the last tool call is handed back.
+    #[tokio::test]
+    async fn notes_reach_the_model_between_tool_calls() {
+        let ws = tempfile::tempdir().unwrap();
+        let (base, bodies) = mock_server(vec![(200, "text/event-stream", ANTHROPIC_TOOL_STREAM.into()), (200, "text/event-stream", ANTHROPIC_FINAL_STREAM.into())]).await;
+        let mut agent = AgentDescriptor::new("anthropic:s", "S", "Anthropic", AgentKind::Cloud, Backend::Anthropic, "claude-sonnet-5-5", "anthropic");
+        agent.base_url = Some(base);
+        let rec = recorder(agent.clone(), &ws.path().to_string_lossy());
+        let mut req = RunRequest::new(agent, "make hello".into(), None, ws.path().to_path_buf(), PermissionMode::WorkspaceWrite);
+        let steer = steer::Steer::new();
+        steer.send("in French, please");
+        req.steer = Some(steer.clone());
+        anthropic(&req, &rec, "sk-ant-test-key-123").await.unwrap();
+        let b = bodies.lock();
+        let last = b[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_array().unwrap().clone();
+        assert_eq!(last[0]["type"], "tool_result");
+        assert!(last.last().unwrap()["text"].as_str().unwrap().ends_with("in French, please"));
+        assert!(rec.snapshot().events.iter().any(|e| e.kind == steer::EVENT && e.body.as_deref() == Some("in French, please")));
+        assert!(steer.finish().is_empty());
+
+        // The OpenAI-style loop: this answer uses no tools, so the note is still waiting when it ends.
+        let answer = sse(&[json!({"choices": [{"delta": {"content": "Hi."}, "finish_reason": "stop"}]})]);
+        let (base, _) = mock_server(vec![(200, "text/event-stream", answer)]).await;
+        let mut req = RunRequest::new(lm_agent(), "hi".into(), None, "/tmp".into(), PermissionMode::ReadOnly);
+        let steer = steer::Steer::new();
+        steer.send("and hello");
+        req.steer = Some(steer.clone());
+        assert!(openai(&req, &recorder(lm_agent(), "/w"), &base, "m", BTreeMap::new()).await.unwrap());
+        assert_eq!(steer.finish(), ["and hello"]);
     }
 
     #[tokio::test]

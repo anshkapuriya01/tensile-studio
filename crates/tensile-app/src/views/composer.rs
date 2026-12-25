@@ -191,12 +191,14 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
     let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
     let frame = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18))
         .stroke(if hovering_files { egui::Stroke::new(1.5_f32, ACCENT) } else { egui::Stroke::NONE });
-    frame.show(ui, |ui| {
+    let mut menu = vec![];
+    let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 6 }).show(ui, |ui| {
-            let hint = if new_project { "A habit tracker with 30-day streaks that works well on a phone" } else { "Ask anything, or describe the change  (@ picks a skill)" };
+            let hint = if new_project { "A habit tracker with 30-day streaks that works well on a phone" } else { "Ask anything  (@ for skills, / for commands)" };
             let focus = std::mem::take(&mut s.focus_composer);
             let mut text = std::mem::take(&mut s.composer);
+            menu = views::slash::keys(ui, s, &mut text, input_id, None);
             let send = chat_input(ui, input_id, &mut text, hint, 15.0, 76.0, 240.0, focus);
             mention_strip(ui, s, &mut text, input_id);
             s.composer = text;
@@ -220,9 +222,11 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
                 let tight = ui.available_width() < 590.0;
                 project_menu(ui, s, Id::new("composer-project"), tight);
                 permission_indicator(ui, s, Id::new("composer-permission"), tight);
+                if !new_project { after_menu(ui, s, tight); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let empty = s.composer.trim().is_empty();
-                    if w::primary(ui, "Send", !empty).on_hover_text("Return sends, Shift+Return adds a new line").clicked() { s.start_direct(); }
+                    let waits = s.start_after.is_some() && !new_project;
+                    if w::primary(ui, if waits { "Schedule" } else { "Send" }, !empty && menu.is_empty()).on_hover_text(if waits { "It starts by itself when the other chat is done" } else { "Return sends, Shift+Return adds a new line" }).clicked() { s.start_direct(); }
                     let cur = current(s);
                     if let Some(a) = views::agent_menu(ui, s, Id::new("composer-agent"), cur.as_deref(), "Choose agent") {
                         s.actor_id = Some(a.id.clone());
@@ -233,18 +237,63 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
                 });
             });
         });
-        s.tick_suggestion();
+        // A command goes to Tensile, so there is no agent to suggest for it.
+        if menu.is_empty() { s.tick_suggestion(); }
         let has_mentions = s.composer.contains('@');
-        let sugg = if s.composer.trim().is_empty() { None } else { s.sug.result.clone() };
-        if has_mentions || sugg.is_some() || s.sug.pending {
+        let sugg = if s.composer.trim().is_empty() || !menu.is_empty() { None } else { s.sug.result.clone() };
+        if has_mentions || sugg.is_some() || (s.sug.pending && menu.is_empty()) {
             egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 12 }).show(ui, |ui| {
                 let text = s.composer.clone();
                 mention_summary(ui, s, &text);
                 if let Some(sg) = sugg { suggestion_line(ui, s, &sg); }
             });
         }
-    });
+    }).response.rect;
+    if !menu.is_empty() {
+        let mut text = std::mem::take(&mut s.composer);
+        views::slash::show(ui, s, &menu, &mut text, input_id, None, card, false);
+        s.composer = text;
+    }
     let _ = Section::Home;
+}
+
+/// When the new chat starts: now, or by itself once another chat is done. Shown while there is one to wait for. Says
+/// too when the new chat joins a group.
+fn after_menu(ui: &mut Ui, s: &mut State, tight: bool) {
+    let capsule = |ui: &mut Ui, ic: crate::icons::Ic, label: &str, ink: egui::Color32| {
+        let label: String = if label.chars().count() > 20 { format!("{}…", label.chars().take(19).collect::<String>()) } else { label.into() };
+        let g = w::galley(ui, if tight { "" } else { &label }, t::ui(11.0), ink, 0.0);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + if tight { 26.0 } else { 34.0 }, 26.0), Sense::click());
+        ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
+        crate::icons::at(ui.painter(), egui::pos2(rect.left() + 13.0, rect.center().y), 12.0, ic, ink);
+        ui.painter().galley(egui::pos2(rect.left() + 23.0, rect.center().y - g.size().y / 2.0), g, ink);
+        if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        resp
+    };
+    if let Some(name) = s.start_group.as_ref().and_then(|g| s.board().groups.into_iter().find(|x| x.id == *g)).map(|g| g.name) {
+        if capsule(ui, crate::icons::Ic::Link, &name, TEXT).on_hover_text(format!("This chat joins the group \"{name}\". Click to start it on its own.")).clicked() { s.start_group = None; }
+    }
+    let list = s.followable();
+    // The chat it was waiting for is gone: say so by going back to "now".
+    if s.start_after.as_ref().is_some_and(|a| s.chat_name(a).is_none()) { s.start_after = None; }
+    if list.is_empty() && s.start_after.is_none() { return; }
+    let chosen = s.start_after.clone().and_then(|a| Some((s.chat_name(&a)?, a)));
+    let id = Id::new("composer-after");
+    let r = match &chosen { Some((name, _)) => capsule(ui, crate::icons::Ic::Clock, &format!("After {name}"), TEXT), None => capsule(ui, crate::icons::Ic::Clock, "Starts now", TEXT2) }
+        .on_hover_text(match &chosen { Some((name, _)) => format!("Starts by itself when \"{name}\" is done, with its report as context"), None => "Start now, or by itself when another chat is done".into() });
+    egui::Popup::from_toggle_button_response(&r).id(id).width(320.0).frame(views::popup_frame())
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(310.0);
+            let mut close = false;
+            if views::menu_row(ui, "▶", "Start now", chosen.is_none()).clicked() { s.start_after = None; close = true; }
+            ui.add_space(4.0);
+            w::text(ui, "  When this is done", t::ui(10.5), TEXT3);
+            for (cid, name) in &list {
+                let short: String = if name.chars().count() > 40 { format!("{}…", name.chars().take(39).collect::<String>()) } else { name.clone() };
+                if views::menu_row(ui, "⏱", &short, chosen.as_ref().is_some_and(|c| c.1 == *cid)).on_hover_text(name).clicked() { s.start_after = Some(cid.clone()); close = true; }
+            }
+            if close { egui::Popup::close_id(ui.ctx(), id); }
+        });
 }
 
 /// Why the agent for this prompt was chosen (SuggestionLine in DashboardView.swift): the suggested agent and the

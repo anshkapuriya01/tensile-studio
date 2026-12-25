@@ -2,6 +2,7 @@
 //! below, toasts and the permission card on top. All engine work runs on the tokio runtime owned by `State`.
 mod bridge;
 mod features;
+mod flow;
 mod highlight;
 mod snapshot;
 mod state;
@@ -57,6 +58,8 @@ impl State {
         self.selected_thread = None;
         self.correction = None;
         self.focus_composer = true;
+        self.start_group = None;
+        self.start_after = None;
     }
 }
 
@@ -83,7 +86,7 @@ fn shortcuts(ctx: &egui::Context, s: &mut State) {
     if sc(cmd, Key::J) { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
     if sc(cmd_shift, Key::R) { s.refresh_agents(); }
     if s.viewer.is_some() { return; }
-    if sc(Modifiers::NONE, Key::Escape) {
+    if !views::slash::is_open(ctx) && sc(Modifiers::NONE, Key::Escape) {
         if s.preview.is_some() { s.preview = None; } else if s.correction.is_some() { s.correction = None; }
     }
     // Files dropped on the window become attachments — unless the Library > Skills screen is open and showing a
@@ -118,7 +121,7 @@ fn paste_files(ctx: &egui::Context, s: &mut state::State) {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(p) = self.snap.as_ref().and_then(|_| snapshot::pointer()) { raw.events.push(egui::Event::PointerMoved(p)); }
+        if let Some(d) = &mut self.snap { d.input(raw); }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -190,6 +193,10 @@ impl eframe::App for App {
         views::palette::show(ctx, s);
         views::overlays::permission(ctx, s);
         views::overlays::rename(ctx, s);
+        views::tasks::rename_group(ctx, s);
+        views::tasks::tasks(ctx, s);
+        views::tasks::resets(ctx, s);
+        views::babe::wardrobe(ctx, s);
         views::update::sheet(ctx, s);
         views::cloud::sheet(ctx, s);
         views::cloud::confirm_sheet(ctx, s);
@@ -204,6 +211,11 @@ impl eframe::App for App {
         if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-logos"))).unwrap_or(false) {
             egui::Area::new(egui::Id::new("logo-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(760.0); logos::sheet(ui); });
+            });
+        }
+        if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-pets"))).unwrap_or(false) {
+            egui::Area::new(egui::Id::new("pet-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(280.0, 40.0)).show(ctx, |ui| {
+                egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(1120.0); views::babe::sheet(ui); });
             });
         }
         if let Some(d) = &mut self.snap { d.after(ctx); }

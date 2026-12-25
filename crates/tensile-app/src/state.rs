@@ -73,7 +73,12 @@ struct Launch {
     finish: Finish,
     /// A compaction turn: its kind (native or summary) and the context size before it.
     compaction: Option<(&'static str, i64)>,
+    /// The chat that started this one by finishing.
+    started_after: Option<String>,
 }
+
+/// What a message carries besides its words, when it doesn't come from the box on screen.
+pub(crate) type Carried = (Vec<Attachment>, PermissionMode);
 
 /// What a tool costs to use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,6 +190,16 @@ pub struct State {
     threads_cache: (u64, Vec<ThreadInfo>),
     recorders: HashMap<String, (RunRecorder, u64)>,
     cancels: HashMap<String, tokio::sync::oneshot::Sender<()>>,
+    /// What you told each running agent while it works, by run id (only agents that can read it mid-turn).
+    pub(crate) steers: HashMap<String, tc::exec::steer::Steer>,
+    /// Links between chats and chats that wait for another, by project (see `flow`).
+    pub(crate) boards: HashMap<PathBuf, tc::board::Board>,
+    /// The new chat's prompt waits for this chat (or waiting chat) to finish.
+    pub start_after: Option<String>,
+    /// The new chat joins this group.
+    pub start_group: Option<String>,
+    /// Renaming a group of linked chats: (group id, text being edited).
+    pub group_rename: Option<(String, String)>,
     pub selected_run: Option<String>,
     pub selected_thread: Option<String>,
     pub correction: Option<CorrectionContext>,
@@ -266,8 +281,8 @@ pub struct State {
 
     /// Rename dialog: (root run id, text being edited).
     pub rename: Option<(String, String)>,
-    /// A message waiting for its thread's compaction to finish: (kind, text, agent id).
-    pub pending_after_compact: HashMap<String, (FollowUpKind, String, Option<String>)>,
+    /// A message waiting for its thread's compaction to finish: (kind, text, agent id, what it carries).
+    pub(crate) pending_after_compact: HashMap<String, (FollowUpKind, String, Option<String>, Option<Carried>)>,
     /// Threads whose next message keeps the full history (the Compact chip switched to Keep).
     pub keep_full: HashSet<String>,
     pub upd: crate::updater::UpdateState,
@@ -305,6 +320,7 @@ impl State {
             bg, rx, saved_settings: settings.clone(), settings, section: Section::Home, workspace: None,
             agents: vec![], discovering: false, agents_found_at: None, skills: vec![], skill_cat: HashMap::new(),
             runs: vec![], runs_version: 1, threads_cache: (0, vec![]), recorders: HashMap::new(), cancels: HashMap::new(),
+            steers: HashMap::new(), boards: HashMap::new(), start_after: None, start_group: None, group_rename: None,
             selected_run: None, selected_thread: None, correction: None, dev: HashMap::new(),
             composer: String::new(), composer_attachments: vec![], actor_id: None, composer_new_project: false,
             follow_text: HashMap::new(), follow_agent: HashMap::new(), focus_composer: true,
@@ -447,6 +463,9 @@ impl State {
         self.section = Section::Home;
         self.git_status = None; self.git_log.clear(); self.selected_change = None; self.change_diff = None; self.commit_message.clear();
         self.tree.clear(); self.expanded.clear(); self.all_files = None;
+        self.start_after = None; self.start_group = None;
+        let first_time = !self.boards.contains_key(&dir);
+        self.board_of(&dir);
         let ws = dir.clone();
         self.bg.blocking(move || {
             if g("workspace::prepare", || tc::workspace::prepare(&ws)).is_none() { fallback::prepare_ws(&ws); }
@@ -459,6 +478,7 @@ impl State {
             tidy_titles(&mut runs);
             s.runs = runs;
             s.bump();
+            if first_time { s.board_reopened(&dir); }
             s.selected_run = s.runs.first().map(|r| r.id.clone());
         });
         self.refresh_workspace_info();
@@ -596,7 +616,7 @@ impl State {
     }
 
     /// A chat's turns (oldest first) and whether one is running, in the open project or one in `away`.
-    fn thread_runs(&mut self, ws: &Path, thread_id: &str) -> Option<(Vec<Run>, bool)> {
+    pub(crate) fn thread_runs(&mut self, ws: &Path, thread_id: &str) -> Option<(Vec<Run>, bool)> {
         if self.is_open(ws) {
             let t = self.thread(Some(thread_id))?;
             return Some((t.runs.iter().map(|i| self.runs[*i].clone()).collect(), t.live));
@@ -609,7 +629,7 @@ impl State {
         Some((rs, live))
     }
 
-    fn room_for_another_thread(&mut self) -> bool {
+    pub(crate) fn room_for_another_thread(&mut self) -> bool {
         let n = self.live_thread_count();
         if n >= self.settings.concurrency.max(1) as usize {
             self.toast(format!("{n} threads are already running. Wait for one, or raise the limit in Settings."), true);
@@ -618,7 +638,7 @@ impl State {
         true
     }
 
-    fn stage_attachments(&mut self, ws: &Path) -> Option<Vec<Attachment>> {
+    pub(crate) fn stage_attachments(&mut self, ws: &Path) -> Option<Vec<Attachment>> {
         if self.composer_attachments.is_empty() { return Some(vec![]); }
         let files = self.composer_attachments.clone();
         match g("attachments::stage", || tc::attachments::stage(&files, ws)) {
@@ -683,9 +703,14 @@ impl State {
             return;
         }
         let Some(agent) = self.agent_for(self.actor_id.clone(), &goal) else { self.toast("No agent is available. Install one in Library.", true); return };
+        if let Some(after) = self.start_after.clone() {
+            if self.queue(&after, &goal, false, Some(agent.id)) { self.composer.clear(); self.actor_id = None; self.start_after = None; self.start_group = None; }
+            return;
+        }
         if !self.room_for_another_thread() { return; }
         let Some(atts) = self.stage_attachments(&ws) else { return };
-        if let Some(id) = self.launch_direct(ws, goal, agent, atts) {
+        if let Some(id) = self.launch_direct(ws.clone(), goal, agent, (atts, self.settings.permission), None) {
+            if let Some(g) = self.start_group.take() { self.change_board(&ws, |b| b.join(&id, &g)); }
             self.composer.clear();
             self.actor_id = None;
             self.selected_thread = Some(id);
@@ -699,18 +724,20 @@ impl State {
             .or_else(|| self.actor().cloned())
     }
 
-    /// Starts a new chat in `ws` with `goal` exactly as typed; returns the run (and thread) id.
-    fn launch_direct(&mut self, ws: PathBuf, goal: String, agent: AgentDescriptor, atts: Vec<Attachment>) -> Option<String> {
+    /// Starts a new chat in `ws` with `goal` exactly as typed; returns the run (and thread) id. `after` is the chat that
+    /// started it by finishing, and what the agent is told about that chat.
+    pub(crate) fn launch_direct(&mut self, ws: PathBuf, goal: String, agent: AgentDescriptor, (atts, permission): Carried, after: Option<(String, String)>) -> Option<String> {
         let Some((ctx, used)) = g("prompts::context_for", || tc::prompts::context_for(&goal, &agent, &ws, atts.clone(), &self.settings, &self.skills)) else {
             self.toast("The engine can't build prompts yet (tensile-core prompts::context_for).", true); return None
         };
         let Some(p) = g("prompts::direct", || tc::prompts::direct(&goal, &ctx)) else { self.toast("The engine can't build prompts yet (tensile-core prompts::direct).", true); return None };
         let optional = if ctx.rust_anything { [tc::rust_anything::TOOL_NAME.to_string()].into() } else { BTreeSet::new() };
+        let (started_after, told) = after.unzip();
         let launch = Launch {
-            kind: RunKind::Task, title: bridge::run_title(&goal), user_prompt: goal.clone(), system: Some(p.system), prompt: p.prompt, agent: agent.clone(),
-            permission: self.settings.permission, thread_id: None, follow_up: None, resume: None, skills_used: used, ws,
+            kind: RunKind::Task, title: bridge::run_title(&goal), user_prompt: goal.clone(), system: Some(p.system), prompt: p.prompt + told.as_deref().unwrap_or_default(), agent: agent.clone(),
+            permission, thread_id: None, follow_up: None, resume: None, skills_used: used, ws,
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
-            use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::Root, compaction: None,
+            use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::Root, compaction: None, started_after,
         };
         self.launch(launch)
     }
@@ -722,7 +749,7 @@ impl State {
         let agent = self.agent_for(agent_id, &goal).ok_or("No agent is available on the Mac.")?;
         let n = self.live_thread_count();
         if n >= self.settings.concurrency.max(1) as usize { return Err(format!("{n} chats are already running on the Mac. Wait for one, or raise the limit in Settings.")); }
-        self.launch_direct(ws, goal, agent, vec![]).ok_or_else(|| "Tensile Studio couldn't start that run. Check the Mac for a message.".into())
+        self.launch_direct(ws, goal, agent, (vec![], self.settings.permission), None).ok_or_else(|| "Tensile Studio couldn't start that run. Check the Mac for a message.".into())
     }
 
     /// Continues a thread with the user's own words (follow-up, correction or answer). `/compact` compacts the thread
@@ -735,6 +762,11 @@ impl State {
 
     /// `send_follow_up` for a chat in `ws`, which may be a project that isn't open on the Mac (the iPhone's chats).
     pub fn send_follow_up_in(&mut self, ws: &Path, thread_id: &str, kind: FollowUpKind, message: &str, agent_id: Option<String>) -> bool {
+        self.follow_up(ws, thread_id, kind, message, agent_id, None)
+    }
+
+    /// Without `carried` the message takes the files attached to the box on screen, and the permission set now.
+    pub(crate) fn follow_up(&mut self, ws: &Path, thread_id: &str, kind: FollowUpKind, message: &str, agent_id: Option<String>, carried: Option<Carried>) -> bool {
         let text = message.trim().to_string();
         if text.is_empty() { self.toast("Type your message first.", true); return false; }
         if text.eq_ignore_ascii_case(tc::compaction::COMMAND) { return self.compact_thread_in(ws, thread_id, agent_id); }
@@ -752,7 +784,7 @@ impl State {
             let tokens = tc::compaction::thread_tokens(runs.iter());
             let compactor = Some(prev.agent.id.clone()).filter(|id| self.agent(Some(id)).is_some_and(|a| a.available)).or(Some(agent.id.clone()));
             if self.compact_thread_in(&ws, thread_id, compactor) {
-                self.pending_after_compact.insert(thread_id.to_string(), (kind, text, agent_id));
+                self.pending_after_compact.insert(thread_id.to_string(), (kind, text, agent_id, carried));
                 self.toast(format!("This chat holds {} tokens. Compacting it first, then sending your message.", bridge::fmt_tokens(tokens)), false);
                 return true;
             }
@@ -767,21 +799,21 @@ impl State {
                 comp.filter(|c| tc::compaction::is_native(c) && c.agent.id == agent.id).and_then(|c| c.resumable_session())
             } else if prev.agent.id == agent.id { prev.resumable_session() } else { None };
         let summary = comp.filter(|c| !(tc::compaction::is_native(c) && session.is_some())).map(tc::compaction::summary_of);
-        let Some(atts) = self.stage_attachments(&ws) else { return false };
+        let (atts, permission) = match carried { Some(c) => c, None => match self.stage_attachments(&ws) { Some(a) => (a, self.settings.permission), None => return false } };
         let Some((mut ctx, used)) = g("prompts::context_for", || tc::prompts::context_for(&text, &agent, &ws, atts.clone(), &self.settings, &self.skills)) else {
             self.toast("The engine can't build prompts yet (tensile-core prompts::context_for).", true); return false
         };
         ctx.summary = summary;
-        let history: Vec<tc::prompts::Turn> = after.iter().map(|r| tc::prompts::Turn { request: r.prompt.clone(), report: r.answer().to_string() }).collect();
+        let history: Vec<tc::prompts::Turn> = after.iter().map(|r| tc::prompts::Turn { request: r.request(), report: r.answer().to_string() }).collect();
         let Some(p) = g("prompts::follow_up", || tc::prompts::follow_up(&text, &history, session.is_some(), &ctx)) else {
             self.toast("The engine can't build prompts yet (tensile-core prompts::follow_up).", true); return false
         };
         let optional = if ctx.rust_anything { [tc::rust_anything::TOOL_NAME.to_string()].into() } else { BTreeSet::new() };
         let launch = Launch {
             kind: RunKind::Task, title: bridge::run_title(&text), user_prompt: text, system: Some(p.system), prompt: p.prompt, agent: agent.clone(),
-            permission: self.settings.permission, thread_id: Some(thread_id.to_string()), follow_up: Some(kind), resume: session, skills_used: used, ws,
+            permission, thread_id: Some(thread_id.to_string()), follow_up: Some(kind), resume: session, skills_used: used, ws,
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
-            use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::FollowUp, compaction: None,
+            use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::FollowUp, compaction: None, started_after: None,
         };
         let open = self.is_open(&launch.ws);
         let ok = self.launch(launch).is_some();
@@ -815,7 +847,7 @@ impl State {
         } else if session.is_some() {
             (cp::SUMMARY, cp::SUMMARY_INSTRUCTIONS.to_string(), None)
         } else {
-            let turns: Vec<(String, String)> = after.iter().map(|r| (r.prompt.clone(), r.answer().to_string())).collect();
+            let turns: Vec<(String, String)> = after.iter().map(|r| (r.request(), r.answer().to_string())).collect();
             let previous = comp.map(cp::summary_of);
             (cp::SUMMARY, cp::SUMMARY_INSTRUCTIONS.to_string(), Some(cp::transcript_system(previous.as_deref(), &turns)))
         };
@@ -823,7 +855,7 @@ impl State {
             kind: RunKind::Task, title: "Compacted the conversation".into(), user_prompt: cp::COMMAND.into(), system, prompt, agent: agent.clone(),
             permission: PermissionMode::ReadOnly, thread_id: Some(thread_id.to_string()), follow_up: Some(FollowUpKind::FollowUp), resume: session,
             skills_used: vec![], ws, extra_read_dirs: vec![], extra_env: BTreeMap::new(), apply_file_blocks: false, history: vec![], use_tools: false,
-            attachments: vec![], optional_tools: BTreeSet::new(), finish: Finish::Compaction, compaction: Some((kind, before)),
+            attachments: vec![], optional_tools: BTreeSet::new(), finish: Finish::Compaction, compaction: Some((kind, before)), started_after: None,
         };
         self.launch(launch).is_some()
     }
@@ -836,19 +868,19 @@ impl State {
             let before = run.environment.get(tc::compaction::BEFORE).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
             self.toast(format!("Compacted the chat: {} → {} tokens.", bridge::fmt_tokens(before), bridge::fmt_tokens(tc::compaction::context_tokens(run))), false);
         } else if run.status == RunStatus::Cancelled {
-            if let Some((_, text, _)) = pending {
-                self.follow_text.insert(tid, text);
+            if let Some((_, text, ..)) = pending {
+                self.give_back(&tid, text);
                 self.toast("Compaction stopped. Your message is back in the reply box.", false);
             }
             return;
         } else {
             self.toast(format!("Compaction failed: {}", run.error.clone().unwrap_or_else(|| "no summary came back".into())), true);
         }
-        if let Some((kind, text, agent)) = pending {
+        if let Some((kind, text, agent, carried)) = pending {
             // Never loop: after a failed compaction this one message goes with the full history.
             if !ok { self.keep_full.insert(tid.clone()); }
             let ws = PathBuf::from(&run.workspace_path);
-            self.send_follow_up_in(&ws, &tid, kind, &text, agent);
+            self.follow_up(&ws, &tid, kind, &text, agent, carried);
         }
     }
 
@@ -889,6 +921,8 @@ impl State {
         let ids: Vec<String> = self.runs.iter().filter(|r| r.thread() == id && r.kind == RunKind::Task).map(|r| r.id.clone()).collect();
         for r in ids { self.delete_run_now(&r); }
         if self.selected_thread.as_deref() == Some(id) { self.selected_thread = None; }
+        if self.start_after.as_deref() == Some(id) { self.start_after = None; }
+        if let Some(ws) = self.workspace.clone() { self.change_board(&ws, |b| b.forget(id)); }
     }
 
     pub fn probe(&mut self, agent: &AgentDescriptor) {
@@ -898,7 +932,7 @@ impl State {
             kind: RunKind::Probe, title: format!("Probe · {}", agent.short_name()), user_prompt: p.clone(), system: None, prompt: p, agent: agent.clone(),
             permission: PermissionMode::ReadOnly, thread_id: None, follow_up: None, resume: None, skills_used: vec![], ws, extra_read_dirs: vec![],
             extra_env: BTreeMap::new(), apply_file_blocks: false, history: vec![], use_tools: false, attachments: vec![], optional_tools: BTreeSet::new(),
-            finish: Finish::Probe, compaction: None,
+            finish: Finish::Probe, compaction: None, started_after: None,
         });
     }
 
@@ -917,6 +951,7 @@ impl State {
             rec.set_env(tc::compaction::MARKER, kind);
             rec.set_env(tc::compaction::BEFORE, &before.to_string());
         }
+        if let Some(c) = &l.started_after { rec.set_env(tc::board::STARTED_AFTER, c); }
         let id = run.id.clone();
         let agent = l.agent.clone();
         let mut req = tc::exec::RunRequest::new(agent.clone(), l.prompt.clone(), l.system.clone(), l.ws.clone(), l.permission);
@@ -950,6 +985,11 @@ impl State {
         req.use_tools = l.use_tools;
         req.connectors = self.settings.connectors.clone();
         req.optional_tools = l.optional_tools.clone();
+        if l.kind == RunKind::Task && l.compaction.is_none() && tc::exec::steer::Steer::live(&agent) {
+            let notes = tc::exec::steer::Steer::new();
+            req.steer = Some(notes.clone());
+            self.steers.insert(id.clone(), notes);
+        }
         if let Some(sid) = &l.resume { let _ = g("recorder::event", || rec.event("note", "Continuing the agent's session", Some(sid))); }
 
         if self.is_open(&l.ws) { self.runs.insert(0, run); } else {
@@ -1023,6 +1063,7 @@ impl State {
     fn run_finished(&mut self, id: &str, fin: Option<Run>, finish: Finish, watch: bool) {
         self.recorders.remove(id);
         self.cancels.remove(id);
+        let unread = self.steers.remove(id).map(|n| n.finish()).unwrap_or_default();
         let Some(mut fin) = fin else { return };
         // The chat is named from the first report's `Title:` line. Set it before the one save below, so a second save
         // racing the first can never put the provisional title back.
@@ -1045,6 +1086,7 @@ impl State {
             Finish::Compaction => self.compaction_finished(&fin),
             _ => self.turn_finished(&fin),
         }
+        if finish == Finish::Probe { self.start_due(); } else { self.go_on(&fin, unread); }
         if watch && self.is_open(Path::new(&fin.workspace_path)) { self.refresh_workspace_info(); }
     }
 
