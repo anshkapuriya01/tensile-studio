@@ -63,13 +63,19 @@ impl State {
         self.bg.ctx.request_repaint();
     }
 
-    /// First check 8 s after launch, then every six hours (only while automatic updates are on).
+    /// First check 8 s after launch, then every six hours (only while automatic updates are on). The install count is
+    /// sent on the same beat, under its own setting.
     pub fn schedule_update_checks(&mut self) {
         let bg = self.bg.clone();
+        // Development builds, screenshot runs and throwaway settings folders are not users.
+        let countable = !cfg!(debug_assertions) && ["TENSILE_SNAPSHOT_DIR", "TENSILE_APP_SUPPORT"].iter().all(|v| std::env::var_os(v).is_none());
         std::thread::Builder::new().name("update-checks".into()).spawn(move || {
             std::thread::sleep(Duration::from_secs(8));
             loop {
-                bg.send(Box::new(|s: &mut State| { if s.settings.auto_update { s.check_for_update(false); } }));
+                bg.send(Box::new(move |s: &mut State| {
+                    if countable && s.settings.usage_ping { s.bg.future(tc::ping::send, |_, _| {}); }
+                    if s.settings.auto_update { s.check_for_update(false); }
+                }));
                 std::thread::sleep(EVERY);
             }
         }).ok();

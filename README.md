@@ -23,5 +23,8 @@ env -u NODE_ENV cargo test --workspace             # engine, Swift-compatibility
 | `crates/tensile-app/src/views/babe.rs`, `slash.rs`, `tasks.rs` | Hungry Babe (the character on the message box), `/` commands, the Tasks sheet |
 | `crates/tensilectl` | CLI: discover, run, ask, prompt, tool, skills, serve, quota, runtimes, permissions, git, runs, suggest, bench, mcp (list, tools, call, ask) |
 
+**Install count.** The app sends a random ID, its version and the OS to `tensile.amplfyd.com` at launch and every six
+hours while it runs, to count copies in use. Nothing else is sent. Turn it off in Settings > Updates.
+
 Not ported: Apple's on-device model (listed as unavailable), command palette, Guide, pull requests view,
 first-run sheet, quota strip, the smarter model picker (uses your default agent), syntax highlighting.

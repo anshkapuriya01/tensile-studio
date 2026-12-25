@@ -24,6 +24,7 @@ pub mod markdown;
 pub mod transcribe;
 pub mod compaction;
 pub mod updates;
+pub mod ping;
 pub mod ponytail;
 pub mod obscura;
 pub mod cli_versions;

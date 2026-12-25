@@ -70,6 +70,8 @@ pub struct StudioSettings {
     pub browser_headed: bool,
     /// Check GitHub Releases for a new version and download it in the background.
     pub auto_update: bool,
+    /// Count this copy: send a random id, the version and the OS to Tensile Cloud (`ping`).
+    pub usage_ping: bool,
     /// Compact a thread before the next message once its context passes `compact_percent` of the model's window.
     pub auto_compact: bool,
     pub compact_percent: i64,
@@ -101,7 +103,7 @@ impl Default for StudioSettings {
             permission: PermissionMode::WorkspaceWrite, concurrency: 4, timeout_minutes: 30, airllm_models: vec![], custom_clis: vec![],
             colibri_dir: None, recent_workspaces: vec![], disabled_skills: vec![], first_run_done: false, projects_dir: None,
             default_agent_id: None, image_generation: true, image_model: DEFAULT_IMAGE_MODEL.into(), browser_headed: false,
-            auto_update: true, auto_compact: true, compact_percent: 60, auto_install_markitdown: true,
+            auto_update: true, usage_ping: true, auto_compact: true, compact_percent: 60, auto_install_markitdown: true,
             browser_engine: "auto".into(), auto_install_obscura: true, cloud_remote: false, cloud_terminal: false, connectors: vec![],
             efforts: BTreeMap::new(), magnify: true, magnify_percent: 50, pet: Pet::default(),
         }
@@ -131,6 +133,7 @@ struct RawSettings {
     image_model: Option<String>,
     browser_headed: Option<bool>,
     auto_update: Option<bool>,
+    usage_ping: Option<bool>,
     auto_compact: Option<bool>,
     compact_percent: Option<i64>,
     auto_install_markitdown: Option<bool>,
@@ -166,6 +169,7 @@ impl From<RawSettings> for StudioSettings {
             image_model: r.image_model.unwrap_or(d.image_model),
             browser_headed: r.browser_headed.unwrap_or(false),
             auto_update: r.auto_update.unwrap_or(true),
+            usage_ping: r.usage_ping.unwrap_or(true),
             auto_compact: r.auto_compact.unwrap_or(true),
             compact_percent: r.compact_percent.unwrap_or(d.compact_percent).clamp(20, 95),
             auto_install_markitdown: r.auto_install_markitdown.unwrap_or(true),

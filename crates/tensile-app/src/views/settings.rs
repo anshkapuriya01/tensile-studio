@@ -329,6 +329,9 @@ fn updates(ui: &mut Ui, s: &mut State) {
     row(ui, "Update automatically", &format!("Checks {} at launch and every six hours, downloads new versions in the background and verifies them before offering a restart.", tensile_core::updates::RELEASES_PAGE.trim_start_matches("https://")), |ui| {
         w::switch(ui, &mut s.settings.auto_update);
     });
+    row(ui, "Count this install", "Sends a random ID, the app version and the operating system to Tensile Cloud at launch and every six hours, so the maker knows how many copies are in use. No name, account, chats or files.", |ui| {
+        w::switch(ui, &mut s.settings.usage_ping);
+    });
     let line = match &s.upd.phase {
         Phase::Idle => "Not checked yet".to_string(),
         Phase::Checking => "Checking…".into(),
