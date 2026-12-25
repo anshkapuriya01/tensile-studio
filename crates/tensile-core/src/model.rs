@@ -429,7 +429,8 @@ impl Run {
     pub fn notes(&self) -> impl Iterator<Item = &str> { self.events.iter().filter(|e| e.kind == crate::exec::steer::EVENT).filter_map(|e| e.body.as_deref()) }
     /// Everything the user said in this turn: the prompt and the notes (later turns are told this).
     pub fn request(&self) -> String {
-        std::iter::once(self.prompt.as_str()).chain(self.notes()).collect::<Vec<_>>().join("\n\n")
+        let said = std::iter::once(self.prompt.as_str()).chain(self.notes()).collect::<Vec<_>>().join("\n\n");
+        said + self.environment.get(crate::board::MERGED_CONTEXT).map_or("", String::as_str)
     }
     pub fn tokens_per_second(&self) -> Option<f64> {
         if let Some(r) = self.reported_tokens_per_second { if r > 0.0 { return Some(r); } }

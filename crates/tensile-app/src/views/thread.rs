@@ -46,6 +46,9 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
                 if y <= scroll_rect.center().y { here = i; }
                 turn(ui, s, r, i + 1 == runs.len());
                 ui.add_space(26.0);
+                // Where a fork's own turns begin.
+                let copied = |r: &Run| r.environment.contains_key(tensile_core::board::FORK_COPY);
+                if copied(r) && runs.get(i + 1).is_none_or(|n| !copied(n)) { forked_divider(ui, s, &runs[0]); ui.add_space(26.0); }
             }
         });
     });
@@ -81,6 +84,10 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
 fn waiting(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let notes = s.unread_notes(&th.id);
     let next: Vec<_> = s.board().waiting_for(&th.id).cloned().collect();
+    if s.board().merge_into(&th.id).is_some() {
+        w::text(ui, "Context merged back. Your next message will include it.", t::ui(11.5), SKY);
+        ui.add_space(8.0);
+    }
     if notes.is_empty() && next.is_empty() { return; }
     const SHOWN: usize = 4;
     let wide = ui.available_width();
@@ -172,9 +179,10 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
                     .on_hover_text("Compact: replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
                     s.compact_thread(&th.id, None);
                 }
-                views::tasks::link_button(ui, s, &th.id);
+                views::tasks::fork_button(ui, s, &th.id);
                 home::dev_server_control(ui, s);
                 if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
+                if !th.live && s.parent_of(&th.id).is_some() && w::quiet(ui, "Merge back", TEXT, true).on_hover_text("Send this fork's work to the chat it came from").clicked() { s.merge_back(&th.id); }
             });
         });
     });
@@ -208,6 +216,19 @@ fn compaction_divider(ui: &mut Ui, run: &Run) {
             });
         }
     }
+}
+
+/// The line between what a fork copied and what was said in it since.
+fn forked_divider(ui: &mut Ui, s: &mut State, root: &Run) {
+    let parent = root.environment.get(tensile_core::board::FORKED_FROM).cloned();
+    let name = parent.as_deref().and_then(|p| s.chat_name(p));
+    ui.vertical_centered(|ui| match (parent, name) {
+        (Some(p), Some(n)) => {
+            let short = if n.chars().count() > 48 { format!("{}…", n.chars().take(47).collect::<String>()) } else { n };
+            if w::link(ui, &format!("Forked from \"{short}\""), t::mono_m(10.0), TEXT3).clicked() { s.selected_thread = Some(p); }
+        }
+        _ => { w::text(ui, "Forked from a deleted chat", t::mono_m(10.0), TEXT3); }
+    });
 }
 
 /// Your words on their own plate, as wide as they are.
@@ -321,8 +342,12 @@ fn turn(ui: &mut Ui, s: &mut State, run: &Run, is_last: bool) {
             ui.horizontal_top(|ui| { w::text(ui, "⊘", t::ui_b(12.0), EMBER); w::selectable(ui, e, t::mono(10.0), EMBER); });
         });
     }
-    if is_last && !run.status.is_active() {
-        if w::quiet(ui, "Details", TEXT, true).clicked() { s.selected_run = Some(run.id.clone()); s.section = Section::Runs; }
+    if !run.status.is_active() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if is_last && w::quiet(ui, "Details", TEXT, true).clicked() { s.selected_run = Some(run.id.clone()); s.section = Section::Runs; }
+            if run.status == RunStatus::Succeeded && w::link(ui, "Fork from this reply", t::ui(11.0), TEXT3).clicked() { s.fork_chat(run.thread(), Some(run.id.clone())); }
+        });
     }
 }
 
@@ -534,7 +559,7 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
             let hint = if tell { format!("Tell {name} something while it works  (/ for commands)") } else if th.live { format!("Write {name}'s next message, it goes out when this turn ends") } else { format!("Reply to {name}  (/ for commands)") };
             menu = views::slash::keys(ui, s, &mut text, input_id, Some(&th.id));
             let send = composer::chat_input(ui, input_id, &mut text, &hint, 13.5, 40.0, 180.0, false);
-            composer::mention_strip(ui, s, &mut text, input_id);
+            composer::mention_strip(ui, s, &mut text, input_id, Some(&th.id));
             composer::mention_summary(ui, s, &text);
             if !s.composer_attachments.is_empty() { ui.add_space(4.0); composer::attachment_chips(ui, s); }
             if send { submit(s, th, &mut text, &chosen); }
@@ -565,7 +590,14 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
             });
         });
         if !text.is_empty() { s.follow_text.insert(th.id.clone(), text); }
-    }).response.rect;
+    }).response;
+    // A chat dragged here from the sidebar is referenced.
+    if let Some(held) = card.dnd_release_payload::<views::sidebar::Held>().filter(|h| h.0 != th.id) {
+        let mut text = s.follow_text.remove(&th.id).unwrap_or_default();
+        s.reference_chat(&held.0, &mut text);
+        s.follow_text.insert(th.id.clone(), text);
+    }
+    let card = card.rect;
     if !menu.is_empty() {
         let mut text = s.follow_text.remove(&th.id).unwrap_or_default();
         views::slash::show(ui, s, &menu, &mut text, input_id, Some(&th.id), card, true);

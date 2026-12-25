@@ -169,13 +169,25 @@ impl Driver {
             let b = s.board();
             for th in s.threads() {
                 let runs: Vec<_> = th.runs.iter().map(|i| &s.runs[*i]).collect();
-                eprintln!("[snapshot] chat \"{}\" {} group {:?} started after {:?}", runs[0].title, s.chat_state(&th), b.group_of(&th.id).map(|g| &g.name), runs[0].environment.get(tensile_core::board::STARTED_AFTER).and_then(|c| s.chat_name(c)));
-                for r in runs { eprintln!("[snapshot]   you: {:?} notes: {:?} it: {:?}", r.prompt, r.notes().collect::<Vec<_>>(), r.answer().chars().take(300).collect::<String>()); }
+                eprintln!("[snapshot] chat \"{}\" {} merge {:?} started after {:?}", runs[0].title, s.chat_state(&th), b.merge_into(&th.id).map(|m| &m.from), runs[0].environment.get(tensile_core::board::STARTED_AFTER).and_then(|c| s.chat_name(c)));
+                for r in runs { eprintln!("[snapshot]   you: {:?} sent: {:?} notes: {:?} it: {:?}", r.prompt, r.full_prompt, r.notes().collect::<Vec<_>>(), r.answer().chars().take(300).collect::<String>()); }
             }
             eprintln!("[snapshot] on {:?} / {:?}, box {:?} (cursor in it: {}), tasks {}", s.section, s.library_tab, s.composer, ctx.memory(|m| m.has_focus(egui::Id::new("composer-input"))), s.ov.tasks);
             eprintln!("[snapshot] waiting: {:?}", b.waiting.iter().map(|w| (&w.prompt, w.due, &w.held)).collect::<Vec<_>>());
             self.next(200);
             return;
+        }
+        // `fork` forks the chat on screen, `merge` merges it back, `say` sends TENSILE_SNAPSHOT_NEXT to it. No screenshot.
+        if matches!(step.as_str(), "fork" | "merge" | "say") {
+            if Instant::now() < self.since { return; }
+            let Some(chat) = s.selected_thread.clone() else { eprintln!("[snapshot] {step}: no chat on screen"); return self.next(200) };
+            match step.as_str() {
+                "fork" => s.fork_chat(&chat, None),
+                "merge" => s.merge_back(&chat),
+                _ => { let text = std::env::var("TENSILE_SNAPSHOT_NEXT").unwrap_or_default(); s.send_follow_up(&chat, tensile_core::FollowUpKind::FollowUp, &text, None); }
+            }
+            eprintln!("[snapshot] {step}");
+            return self.next(1500);
         }
         if step == "wait" {
             if s.live_runs() == 0 || Instant::now() > self.since + Duration::from_secs(240) { self.next(1500); }
@@ -209,14 +221,12 @@ impl Driver {
                 }
                 "tasks" => s.ov.tasks = true,
                 "resets" => s.open_resets(),
-                // Made-up links and waiting chats on the project's own chats, in memory only.
-                "links" => {
+                // Made-up waiting chats on the project's own chats, in memory only.
+                "waiting" => {
                     s.section = crate::state::Section::Home;
                     let ids: Vec<String> = s.threads().into_iter().map(|t| t.id).take(5).collect();
                     let Some(ws) = s.workspace.clone().filter(|_| ids.len() > 3) else { if Instant::now() < self.since + Duration::from_secs(8) { self.started = false; } return; };
                     let mut b = tensile_core::board::Board::default();
-                    b.link(&ids[2], &ids[0], "Sign-in work");
-                    b.link(&ids[3], &ids[0], "");
                     let w = |after: &str, prompt: &str| tensile_core::board::Waiting::new(after, prompt, None, s.settings.permission, vec![]);
                     let first = w(&ids[0], "Write tests for the new sign-in screen");
                     let second = w(&first.id, "Update the README with what changed");

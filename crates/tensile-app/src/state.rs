@@ -196,10 +196,6 @@ pub struct State {
     pub(crate) boards: HashMap<PathBuf, tc::board::Board>,
     /// The new chat's prompt waits for this chat (or waiting chat) to finish.
     pub start_after: Option<String>,
-    /// The new chat joins this group.
-    pub start_group: Option<String>,
-    /// Renaming a group of linked chats: (group id, text being edited).
-    pub group_rename: Option<(String, String)>,
     pub selected_run: Option<String>,
     pub selected_thread: Option<String>,
     pub correction: Option<CorrectionContext>,
@@ -320,7 +316,7 @@ impl State {
             bg, rx, saved_settings: settings.clone(), settings, section: Section::Home, workspace: None,
             agents: vec![], discovering: false, agents_found_at: None, skills: vec![], skill_cat: HashMap::new(),
             runs: vec![], runs_version: 1, threads_cache: (0, vec![]), recorders: HashMap::new(), cancels: HashMap::new(),
-            steers: HashMap::new(), boards: HashMap::new(), start_after: None, start_group: None, group_rename: None,
+            steers: HashMap::new(), boards: HashMap::new(), start_after: None,
             selected_run: None, selected_thread: None, correction: None, dev: HashMap::new(),
             composer: String::new(), composer_attachments: vec![], actor_id: None, composer_new_project: false,
             follow_text: HashMap::new(), follow_agent: HashMap::new(), focus_composer: true,
@@ -403,7 +399,7 @@ impl State {
         if self.settings != self.saved_settings { self.settings.save_any(); }
     }
 
-    fn bump(&mut self) { self.runs_version += 1; }
+    pub(crate) fn bump(&mut self) { self.runs_version += 1; }
     pub fn runs_version(&self) -> u64 { self.runs_version }
 
     fn replace_run(&mut self, id: &str, run: Run) {
@@ -463,7 +459,7 @@ impl State {
         self.section = Section::Home;
         self.git_status = None; self.git_log.clear(); self.selected_change = None; self.change_diff = None; self.commit_message.clear();
         self.tree.clear(); self.expanded.clear(); self.all_files = None;
-        self.start_after = None; self.start_group = None;
+        self.start_after = None;
         let first_time = !self.boards.contains_key(&dir);
         self.board_of(&dir);
         let ws = dir.clone();
@@ -704,13 +700,12 @@ impl State {
         }
         let Some(agent) = self.agent_for(self.actor_id.clone(), &goal) else { self.toast("No agent is available. Install one in Library.", true); return };
         if let Some(after) = self.start_after.clone() {
-            if self.queue(&after, &goal, false, Some(agent.id)) { self.composer.clear(); self.actor_id = None; self.start_after = None; self.start_group = None; }
+            if self.queue(&after, &goal, false, Some(agent.id)) { self.composer.clear(); self.actor_id = None; self.start_after = None; }
             return;
         }
         if !self.room_for_another_thread() { return; }
         let Some(atts) = self.stage_attachments(&ws) else { return };
         if let Some(id) = self.launch_direct(ws.clone(), goal, agent, (atts, self.settings.permission), None) {
-            if let Some(g) = self.start_group.take() { self.change_board(&ws, |b| b.join(&id, &g)); }
             self.composer.clear();
             self.actor_id = None;
             self.selected_thread = Some(id);
@@ -733,8 +728,9 @@ impl State {
         let Some(p) = g("prompts::direct", || tc::prompts::direct(&goal, &ctx)) else { self.toast("The engine can't build prompts yet (tensile-core prompts::direct).", true); return None };
         let optional = if ctx.rust_anything { [tc::rust_anything::TOOL_NAME.to_string()].into() } else { BTreeSet::new() };
         let (started_after, told) = after.unzip();
+        let referenced = self.references(&ws, &goal, &agent);
         let launch = Launch {
-            kind: RunKind::Task, title: bridge::run_title(&goal), user_prompt: goal.clone(), system: Some(p.system), prompt: p.prompt + told.as_deref().unwrap_or_default(), agent: agent.clone(),
+            kind: RunKind::Task, title: bridge::run_title(&goal), user_prompt: goal.clone(), system: Some(p.system), prompt: p.prompt + told.as_deref().unwrap_or_default() + &referenced, agent: agent.clone(),
             permission, thread_id: None, follow_up: None, resume: None, skills_used: used, ws,
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
             use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::Root, compaction: None, started_after,
@@ -809,14 +805,23 @@ impl State {
             self.toast("The engine can't build prompts yet (tensile-core prompts::follow_up).", true); return false
         };
         let optional = if ctx.rust_anything { [tc::rust_anything::TOOL_NAME.to_string()].into() } else { BTreeSet::new() };
+        // A fork merged back into this chat goes along with this message.
+        let merged = self.board_of(&ws).merge_into(thread_id).map(|m| m.context.clone());
+        let prompt = p.prompt + merged.as_deref().unwrap_or_default() + &self.references(&ws, &text, &agent);
         let launch = Launch {
-            kind: RunKind::Task, title: bridge::run_title(&text), user_prompt: text, system: Some(p.system), prompt: p.prompt, agent: agent.clone(),
+            kind: RunKind::Task, title: bridge::run_title(&text), user_prompt: text, system: Some(p.system), prompt, agent: agent.clone(),
             permission, thread_id: Some(thread_id.to_string()), follow_up: Some(kind), resume: session, skills_used: used, ws,
             extra_read_dirs: Self::readable_dirs(&agent), extra_env: self.tool_environment(), apply_file_blocks: true, history: p.history,
             use_tools: true, attachments: atts, optional_tools: optional, finish: Finish::FollowUp, compaction: None, started_after: None,
         };
-        let open = self.is_open(&launch.ws);
-        let ok = self.launch(launch).is_some();
+        let (open, thread_ws) = (self.is_open(&launch.ws), launch.ws.clone());
+        let id = self.launch(launch);
+        // Kept on the run, so later turns are still told about it.
+        if let (Some(id), Some(context)) = (&id, merged) {
+            if let Some((rec, _)) = self.recorders.get(id) { rec.set_env(tc::board::MERGED_CONTEXT, &context); }
+            self.change_board(Path::new(&thread_ws), |b| b.merges.retain(|m| m.into != thread_id));
+        }
+        let ok = id.is_some();
         if ok && open { self.correction = None; }
         ok
     }

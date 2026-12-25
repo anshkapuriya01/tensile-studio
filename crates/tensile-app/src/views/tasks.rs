@@ -74,47 +74,36 @@ pub fn waiting_row(ui: &mut Ui, s: &mut State, q: &Waiting, inside: bool) {
     }
 }
 
-/// The link button in a chat's header: the chats it is linked with, one click away, and linking or unlinking.
-pub fn link_button(ui: &mut Ui, s: &mut State, chat: &str) {
-    let board = s.board();
-    let group = board.group_of(chat).cloned();
-    let tip = group.as_ref().map(|g| format!("Linked chats: {}", g.name)).unwrap_or_else(|| "Link this chat with others".into());
-    let r = icons::button(ui, Ic::Link, 30.0, group.is_some()).on_hover_text(tip);
-    let id = Id::new(("links", chat));
+/// The fork button in a chat's header: where this chat came from, its forks, and forking or merging it.
+pub fn fork_button(ui: &mut Ui, s: &mut State, chat: &str) {
+    let parent = s.parent_of(chat);
+    let forks = s.forks_of(chat);
+    let r = icons::button(ui, Ic::Link, 30.0, parent.is_some() || !forks.is_empty()).on_hover_text("Fork this chat, or merge a fork back");
+    let id = Id::new(("forks", chat));
     egui::Popup::from_toggle_button_response(&r).id(id).width(320.0).gap(6.0).align(egui::RectAlign::BOTTOM_END).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(310.0);
-            let threads = s.threads();
             let mut close = false;
-            if let Some(g) = &group {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    w::trunc(ui, &g.name, t::ui_m(12.5), TEXT);
-                });
-                for th in threads.iter().filter(|x| g.chats.contains(&x.id)) {
-                    let name = s.chat_name(&th.id).unwrap_or_default();
-                    if menu_line(ui, &name, s.chat_state(th), th.id == chat).clicked() { s.selected_thread = Some(th.id.clone()); s.correction = None; close = true; }
-                }
-                if views::menu_row(ui, "+", "New chat in this group", false).clicked() { let g = g.id.clone(); s.new_chat_in(&g); close = true; }
-                if views::menu_row(ui, "✎", "Rename group", false).clicked() { s.group_rename = Some((g.id.clone(), g.name.clone())); close = true; }
-                if views::menu_row(ui, "⛓", "Unlink this chat", false).clicked() { s.unlink_chat(chat); close = true; }
-                ui.add_space(4.0);
-                w::hairline(ui);
+            let mut open = None;
+            if let Some(p) = &parent {
+                w::text(ui, "  Forked from", t::ui(10.5), TEXT3);
+                if menu_line(ui, &s.chat_name(p).unwrap_or_default(), "", false).clicked() { open = Some(p.clone()); }
             }
-            let others: Vec<_> = threads.iter().filter(|x| x.id != chat && !group.as_ref().is_some_and(|g| g.chats.contains(&x.id))).collect();
-            ui.add_space(6.0);
-            if others.is_empty() { w::text(ui, if threads.len() < 2 { "  Start another chat to link it with this one." } else { "  Every chat here is linked with this one." }, t::ui(11.5), TEXT3); ui.add_space(4.0); }
-            else {
-                w::text(ui, "  Link with", t::ui(10.5), TEXT3);
-                egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
-                    for th in others {
-                        let name = s.chat_name(&th.id).unwrap_or_default();
-                        let other = board.group_of(&th.id).map(|g| g.name.clone()).unwrap_or_else(|| s.chat_state(th).into());
-                        if menu_line(ui, &name, &other, false).clicked() { s.link_chats(chat, &th.id); close = true; }
+            if !forks.is_empty() {
+                w::text(ui, "  Forks", t::ui(10.5), TEXT3);
+                egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                    let threads = s.threads();
+                    for th in threads.iter().filter(|t| forks.contains(&t.id)) {
+                        if menu_line(ui, &s.chat_name(&th.id).unwrap_or_default(), s.chat_state(th), false).clicked() { open = Some(th.id.clone()); }
                     }
                 });
             }
+            if views::menu_row(ui, "+", "Fork this chat", false).clicked() { s.fork_chat(chat, None); close = true; }
+            if let Some(p) = &parent {
+                let into: String = s.chat_name(p).unwrap_or_default().chars().take(28).collect();
+                if views::menu_row(ui, "↩", &format!("Merge back into {into}"), false).clicked() { s.merge_back(chat); close = true; }
+            }
+            if let Some(o) = open { s.selected_thread = Some(o); s.correction = None; close = true; }
             if close { egui::Popup::close_id(ui.ctx(), id); }
         });
 }
@@ -182,25 +171,6 @@ pub fn tasks(ctx: &egui::Context, s: &mut State) {
         if !live.is_empty() { ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
     });
     if close || r.should_close() { s.ov.tasks = false; }
-}
-
-pub fn rename_group(ctx: &egui::Context, s: &mut State) {
-    let Some((id, mut name)) = s.group_rename.take() else { return };
-    let mut done: Option<bool> = None;
-    let r = sheet(ctx, "rename-group", 400.0, |ui| {
-        w::label(ui, "Rename group");
-        ui.add_space(8.0);
-        let r = ui.add(egui::TextEdit::singleline(&mut name).id(Id::new("rename-group-input")).font(t::ui(14.0)).desired_width(f32::INFINITY).char_limit(60));
-        if ui.memory(|m| m.focused().is_none()) { r.request_focus(); }
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { done = Some(true); }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if w::primary(ui, "Rename", !name.trim().is_empty()).clicked() { done = Some(true); }
-            if w::quiet(ui, "Cancel", TEXT2, true).clicked() { done = Some(false); }
-        });
-    });
-    if r.should_close() && done.is_none() { done = Some(false); }
-    match done { Some(true) => s.rename_group(&id, &name), Some(false) => {} None => s.group_rename = Some((id, name)) }
 }
 
 impl State {

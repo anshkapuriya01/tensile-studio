@@ -1,10 +1,11 @@
-//! Home: the open thread, or the composer for a new one with live threads as lanes underneath (DashboardView.swift).
+//! Home: the open thread, or a new one. A new chat has its message box at the bottom, where replies are written too,
+//! and above it what you can go back to: the chats that are working and the latest ones.
 use crate::bridge;
-use crate::state::{DevPhase, LibraryTab, Section, State};
+use crate::state::{DevPhase, State, ThreadInfo};
 use crate::theme::{self as t, *};
 use crate::views::{self, composer, thread};
 use crate::widgets as w;
-use eframe::egui::{self, vec2, CornerRadius, Ui};
+use eframe::egui::{self, vec2, CornerRadius, Sense, Ui};
 use tensile_core::{FileChangeKind, Run, RunKind};
 
 pub fn show(ui: &mut Ui, s: &mut State) {
@@ -12,128 +13,92 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         thread::show(ui, s, &th);
         return;
     }
-    let h = ui.available_height();
-    egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).show(ui, |ui| {
+    egui::TopBottomPanel::bottom("home-composer").frame(egui::Frame::new()).show_separator_line(false).show_inside(ui, |ui| {
+        w::centered(ui, 860.0, 28.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            composer::composer_card(ui, s);
+            ui.add_space(18.0);
+        });
+    });
+    egui::ScrollArea::vertical().id_salt("home").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
         let live: Vec<Run> = s.runs.iter().filter(|r| r.status.is_active() && r.kind == RunKind::Task).cloned().collect();
-        // Centred by the height it had last frame.
+        let recent: Vec<ThreadInfo> = if s.workspace.is_some() { s.threads().into_iter().filter(|t| !t.live).take(6).collect() } else { vec![] };
+        // Sits on the message box, by the height it had last frame.
         let id = egui::Id::new("home-height");
-        let tall: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(420.0);
-        ui.add_space(((h - tall) * 0.46).max(34.0));
+        let tall: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(200.0);
+        ui.add_space((ui.clip_rect().height() - tall - 28.0).max(28.0));
         let from = ui.cursor().top();
-        w::centered(ui, 780.0, 28.0, |ui| {
+        w::centered(ui, 860.0, 28.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             title(ui, s);
-            let row = ui.allocate_exact_size(vec2(ui.available_width(), 108.0), egui::Sense::hover()).0;
-            agents(ui, s, row);
-            composer::composer_card(ui, s);
-            ui.add_space(26.0);
-            // The four hints only until the project has a chat (T3 Code shows nothing under the composer).
-            if !live.is_empty() { ui.spacing_mut().item_spacing.y = 14.0; lanes(ui, s, &live); } else if s.workspace.is_none() || s.threads().is_empty() { hints(ui, s); }
+            if !live.is_empty() { ui.add_space(20.0); ui.spacing_mut().item_spacing.y = 14.0; lanes(ui, s, &live); }
+            if !recent.is_empty() { ui.add_space(20.0); ui.spacing_mut().item_spacing.y = 2.0; recents(ui, s, &recent); }
         });
+        ui.add_space(18.0);
         let now = ui.min_rect().bottom() - from;
         if (now - tall).abs() > 0.5 { ui.data_mut(|d| d.insert_temp(id, now)); ui.ctx().request_repaint(); }
     });
 }
 
-/// The project's name across the top of the message box, with Run app at its end.
+/// What the screen asks, naming the project; a dev server that is up stands at its end.
 fn title(ui: &mut Ui, s: &mut State) {
-    let name = s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "What should we build?".into());
-    // As large as fits beside the Run control.
-    let room = ui.available_width() - if s.workspace.is_some() { 190.0 } else { 0.0 };
-    let full = w::galley(ui, &name, t::display(44.0), TEXT, 0.0).size().x;
-    ui.horizontal(|ui| {
-        w::trunc(ui, name, t::display((44.0 * room / full.max(1.0)).clamp(28.0, 44.0)), TEXT);
-        if s.workspace.is_some() { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dev_server_control(ui, s)); }
-    });
+    let name = s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string());
+    let ask = name.map_or("What should we build?".to_string(), |n| format!("What's next for {n}?"));
+    let size = (ui.available_width() / 22.0).clamp(24.0, 34.0);
+    w::wrap(ui, ask, t::display(size), TEXT);
+    if s.dev_state().is_some() { ui.add_space(8.0); ui.horizontal(|ui| dev_server_control(ui, s)); }
 }
 
-/// Who gets the message: every agent on this Mac, in a row above the box. A click picks the model you last used with it.
-fn agents(ui: &mut Ui, s: &mut State, r: egui::Rect) {
-    let families: Vec<(String, usize)> = views::providers(s).into_iter().take(9).collect();
-    if families.is_empty() {
-        // Their places, until they are found.
-        if s.discovering { for i in 0..6 { ui.painter().rect_filled(egui::Rect::from_min_size(r.left_bottom() + vec2(i as f32 * 54.0, -64.0), vec2(46.0, 46.0)), 12.0, BASE); } }
-        return;
+/// The latest chats as plain lines: the name, then what it is doing and when.
+fn recents(ui: &mut Ui, s: &mut State, list: &[ThreadInfo]) {
+    for th in list {
+        let (Some(root), Some(last)) = (th.runs.first().and_then(|i| s.runs.get(*i)), th.runs.last().and_then(|i| s.runs.get(*i))) else { continue };
+        let (name, when) = (root.title.clone(), format!("{}, {}", s.chat_state(th), bridge::fmt_relative(last.started_at)));
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() || resp.has_focus() { p.rect_filled(rect, CornerRadius::same(8), RAISED); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        let right = w::galley(ui, &when, t::ui(11.0), if th.pending.is_some() { AMBER } else { TEXT3 }, 0.0);
+        let mut job = w::job(&name, t::ui(13.5), TEXT, 0.0);
+        job.wrap.max_width = (rect.width() - right.size().x - 36.0).max(40.0);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let left = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(egui::pos2(rect.left() + 10.0, rect.center().y - left.size().y / 2.0), left, TEXT);
+        p.galley(egui::pos2(rect.right() - 10.0 - right.size().x, rect.center().y - right.size().y / 2.0), right, TEXT3);
+        if resp.clicked() { s.selected_thread = Some(th.id.clone()); s.correction = None; }
     }
-    let now = composer::current(s).and_then(|id| s.agent(Some(&id)).map(|a| a.family.clone()));
-    let Some(fam) = views::dock::agents(ui, s, &families, now.as_deref(), r) else { return };
-    if now.as_ref() == Some(&fam) { return; }
-    let used = s.runs.iter().filter(|r| r.agent.family == fam).max_by_key(|r| r.started_at).map(|r| r.agent.id.clone());
-    let mine = || s.available_agents().filter(|a| a.family == fam);
-    let pick = mine().find(|a| Some(&a.id) == used.as_ref()).or_else(|| mine().find(|a| a.model == "default")).or_else(|| mine().next()).map(|a| a.id.clone());
-    if pick.is_some() { s.actor_id = pick.clone(); s.settings.default_agent_id = pick; s.focus_composer = true; }
 }
 
-/// Run app: start, then the phase, the URL and Stop; the popup shows the server log.
+/// A dev server that is up: its phase, the URL and Stop; the popup shows the server log. Nothing when there is none.
 pub fn dev_server_control(ui: &mut Ui, s: &mut State) {
-    let Some(ws) = s.workspace.clone() else { return };
-    let state = s.dev_state().map(|d| (d.phase.clone(), d.url.clone(), d.title.clone(), d.logs.clone()));
-    match state {
-        Some((phase, url, title, logs)) if matches!(phase, DevPhase::Installing | DevPhase::Starting | DevPhase::Running) => {
-            let (label, color) = match &phase { DevPhase::Installing => ("Installing…", WARM), DevPhase::Starting => ("Starting…", WARM), _ => ("Running", MINT) };
-            // Drawn in reading order; reversed when the parent lays out right to left (headers).
-            let rtl = ui.layout().prefer_right_to_left();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let mut stop = false;
-                let mut parts: Vec<u8> = vec![0, 1, 2, 3];
-                if rtl { parts.reverse(); }
-                for p in parts {
-                    match p {
-                        0 => { w::status_dot(ui, color, 6.0, phase != DevPhase::Running); }
-                        1 => {
-                            let r = w::link(ui, &format!("{label}{}", url.as_ref().map(|u| format!("  {u}")).unwrap_or_default()), t::mono(10.5), color).on_hover_text(format!("{title}\nClick for the server log"));
-                            egui::Popup::from_toggle_button_response(&r).id(egui::Id::new("devlog")).width(520.0).frame(views::popup_frame())
-                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                                    ui.set_width(510.0);
-                                    w::label(ui, &title);
-                                    views::mono_block(ui, egui::Id::new("devlog-text"), &logs.join("\n"), 280.0);
-                                });
-                        }
-                        2 => { if let Some(u) = &url { if w::quiet_small(ui, "Open", TEXT, true).clicked() { let _ = open::that(u); } } }
-                        _ => { if w::quiet_small(ui, "Stop", EMBER, true).clicked() { stop = true; } }
-                    }
+    let Some((phase, url, title, logs)) = s.dev_state().map(|d| (d.phase.clone(), d.url.clone(), d.title.clone(), d.logs.clone())) else { return };
+    if !matches!(phase, DevPhase::Installing | DevPhase::Starting | DevPhase::Running) { return; }
+    let (label, color) = match &phase { DevPhase::Installing => ("Installing…", WARM), DevPhase::Starting => ("Starting…", WARM), _ => ("Running", MINT) };
+    // Drawn in reading order; reversed when the parent lays out right to left (headers).
+    let rtl = ui.layout().prefer_right_to_left();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let mut stop = false;
+        let mut parts: Vec<u8> = vec![0, 1, 2, 3];
+        if rtl { parts.reverse(); }
+        for p in parts {
+            match p {
+                0 => { w::status_dot(ui, color, 6.0, phase != DevPhase::Running); }
+                1 => {
+                    let r = w::link(ui, &format!("{label}{}", url.as_ref().map(|u| format!("  {u}")).unwrap_or_default()), t::mono(10.5), color).on_hover_text(format!("{title}\nClick for the server log"));
+                    egui::Popup::from_toggle_button_response(&r).id(egui::Id::new("devlog")).width(520.0).frame(views::popup_frame())
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                            ui.set_width(510.0);
+                            w::label(ui, &title);
+                            views::mono_block(ui, egui::Id::new("devlog-text"), &logs.join("\n"), 280.0);
+                        });
                 }
-                if stop { s.stop_dev_server(); }
-            });
-        }
-        other => {
-            let failed = matches!(other.as_ref().map(|o| &o.0), Some(DevPhase::Failed(_)));
-            let r = if failed { w::quiet_small(ui, "Run failed", AMBER, true) } else { w::quiet(ui, "Run app", TEXT, true) };
-            let r = r
-                .on_hover_text(if failed { other.as_ref().and_then(|o| if let DevPhase::Failed(m) = &o.0 { Some(m.clone()) } else { None }).unwrap_or_default() }
-                    else { format!("Install, start and open {} on localhost. No model needed.", ws.file_name().unwrap_or_default().to_string_lossy()) });
-            if r.clicked() { s.start_dev_server(); }
-        }
-    }
-}
-
-fn hints(ui: &mut Ui, s: &mut State) {
-    let items: [(&str, &str, u8); 4] = [
-        ("Your words, as typed", "Your message goes to the agent exactly as you wrote it, like a chat.", 0),
-        ("Any agent on this Mac", "Claude Code, Codex, OpenCode, local and cloud models.", 1),
-        ("Skills and memory", "Agents load the skills they need and learn as they work.", 2),
-        ("Run it on localhost", "Run app installs, starts and opens the project. No model needed.", 3),
-    ];
-    let col_w = (ui.available_width() - 28.0) / 2.0;
-    for row in items.chunks(2) {
-        ui.add_space(12.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 28.0;
-            for (title, detail, act) in row {
-                ui.allocate_ui_with_layout(vec2(col_w, 50.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(col_w);
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    let r = w::link(ui, title, t::ui_m(12.5), TEXT2);
-                    w::wrap(ui, *detail, t::ui(11.5), TEXT3);
-                    if r.clicked() {
-                        match act { 0 => s.focus_composer = true, 1 => { s.section = Section::Library; s.library_tab = LibraryTab::Models; }
-                            2 => { s.section = Section::Library; s.library_tab = LibraryTab::Skills; } _ => s.start_dev_server() }
-                    }
-                });
+                2 => { if let Some(u) = &url { if w::quiet_small(ui, "Open", TEXT, true).clicked() { let _ = open::that(u); } } }
+                _ => { if w::quiet_small(ui, "Stop", EMBER, true).clicked() { stop = true; } }
             }
-        });
-    }
+        }
+        if stop { s.stop_dev_server(); }
+    });
 }
 
 fn lanes(ui: &mut Ui, s: &mut State, live: &[Run]) {

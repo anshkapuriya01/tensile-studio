@@ -43,7 +43,7 @@ fn steps(s: &State) -> Vec<Step> {
     vec![
         Step { title: "Open or create a project", detail: "A folder on this Mac where the code is written.", done: s.workspace.is_some(), action: "New project", go: 0 },
         Step { title: "Type a prompt and send it", detail: "On Home, write what you want and press Send. The agent works in the project straight away.", done: s.runs.iter().any(|r| r.kind == RunKind::Task), action: "Write it", go: 1 },
-        Step { title: "Run it on localhost", detail: "Press Run app (or type \"run it on localhost\"). Tensile installs, starts and opens it.", done: s.dev_state().is_some(), action: "Run app", go: 2 },
+        Step { title: "Run it on localhost", detail: "Type \"run it on localhost\" or /run. Tensile installs, starts and opens it.", done: s.dev_state().is_some(), action: "Start it", go: 2 },
         Step { title: "Review the code and commit", detail: "Changes shows every line the agents wrote. Commit what you keep.", done: committed_after, action: "Review", go: 3 },
         Step { title: "Push or open a pull request", detail: "Send it to GitHub straight from Tensile.", done: s.git_status.as_ref().is_some_and(|g| g.upstream.is_some()) || !s.pr.list.is_empty(), action: "Pull requests", go: 4 },
     ]

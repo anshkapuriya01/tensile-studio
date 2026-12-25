@@ -1,10 +1,11 @@
-//! Linked chats and chats that wait for another one. One small file per project, `.tensile/board.json`, beside the runs
-//! (whose files stay as they are, so the Swift app reads them unchanged).
+//! Chats that work together, after T3 Code, and chats that wait for another one. You reference a chat with `@[its title]`
+//! and the agent reads it when it needs to; you fork a chat and merge the fork's work back into it. One small file per
+//! project, `.tensile/board.json`, beside the runs (whose files stay as they are, so the Swift app reads them unchanged).
 //!
-//! Links: a group is a name and the ids of its chats; a chat is in one group at most, and a group with one chat left
-//! dissolves. Waiting chats: a prompt that starts a new chat once the chat it follows finishes its work. It may follow
-//! another waiting chat, which makes a queue; a chat that starts takes over the ones that were waiting for it. A waiting
-//! prompt can also go into the chat it follows (`here`), as that chat's next message.
+//! Merges: a fork's work waits here until the next message to the chat it came from takes it along. Waiting chats: a
+//! prompt that starts a new chat once the chat it follows finishes its work. It may follow another waiting chat, which
+//! makes a queue; a chat that starts takes over the ones that were waiting for it. A waiting prompt can also go into the
+//! chat it follows (`here`), as that chat's next message.
 use crate::model::{Attachment, PermissionMode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,9 +13,16 @@ use std::path::{Path, PathBuf};
 
 /// The environment key under which a run started by another chat keeps that chat's id.
 pub const STARTED_AFTER: &str = "startedAfter";
+/// On a fork's first turn: the chat it was forked from.
+pub const FORKED_FROM: &str = "forkedFrom";
+/// On the turns a fork copied from that chat (they are not the fork's own work).
+pub const FORK_COPY: &str = "forkCopy";
+/// On the turn that carried a merged fork's work: that work, so later turns are still told about it.
+pub const MERGED_CONTEXT: &str = "mergedContext";
 
+/// A fork's work, on its way into the chat it was forked from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Group { pub id: String, pub name: String, pub chats: Vec<String> }
+pub struct Merge { pub from: String, pub into: String, pub context: String }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,7 +52,7 @@ pub struct Waiting {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Board { pub groups: Vec<Group>, pub waiting: Vec<Waiting> }
+pub struct Board { pub merges: Vec<Merge>, pub waiting: Vec<Waiting> }
 
 fn new_id() -> String { uuid::Uuid::new_v4().simple().to_string()[..12].to_string() }
 
@@ -69,34 +77,18 @@ impl Board {
         std::fs::rename(&tmp, &file)
     }
 
-    // MARK: links
+    // MARK: merges
 
-    pub fn group_of(&self, chat: &str) -> Option<&Group> { self.groups.iter().find(|g| g.chats.iter().any(|c| c == chat)) }
+    pub fn merge_into(&self, chat: &str) -> Option<&Merge> { self.merges.iter().find(|m| m.into == chat) }
 
-    /// Links `chat` with `other`: it joins the other's group, else the other joins its group, else both start one called
-    /// `name`. Returns the group's id.
-    pub fn link(&mut self, chat: &str, other: &str, name: &str) -> Option<String> {
-        if chat == other { return None; }
-        if let Some(g) = self.group_of(other).map(|g| g.id.clone()) { self.join(chat, &g); return Some(g); }
-        if let Some(g) = self.group_of(chat).map(|g| g.id.clone()) { self.join(other, &g); return Some(g); }
-        let g = Group { id: new_id(), name: name.trim().to_string(), chats: vec![other.into(), chat.into()] };
-        let id = g.id.clone();
-        self.groups.push(g);
-        Some(id)
+    /// Keeps a fork's work for the next message of `into`. A newer merge from the same fork replaces the older one; false
+    /// when another fork's work still waits there.
+    pub fn merge(&mut self, m: Merge) -> bool {
+        if self.merge_into(&m.into).is_some_and(|x| x.from != m.from) { return false; }
+        self.merges.retain(|x| x.into != m.into);
+        self.merges.push(m);
+        true
     }
-    /// Moves a chat into a group (out of the one it was in).
-    pub fn join(&mut self, chat: &str, group: &str) {
-        if self.group_of(chat).is_some_and(|g| g.id == group) || !self.groups.iter().any(|g| g.id == group) { return; }
-        for g in &mut self.groups { if g.id != group { g.chats.retain(|c| c != chat); } else { g.chats.push(chat.into()); } }
-        self.tidy();
-    }
-    pub fn unlink(&mut self, chat: &str) { for g in &mut self.groups { g.chats.retain(|c| c != chat); } self.tidy(); }
-    pub fn ungroup(&mut self, group: &str) { self.groups.retain(|g| g.id != group); }
-    pub fn rename(&mut self, group: &str, name: &str) {
-        let name = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect::<String>();
-        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) { if !name.is_empty() { g.name = name; } }
-    }
-    fn tidy(&mut self) { self.groups.retain(|g| g.chats.len() > 1); }
 
     // MARK: waiting chats
 
@@ -145,8 +137,30 @@ impl Board {
         for w in self.waiting.iter_mut().filter(|w| w.after == id) { w.after = gone.after.clone(); w.due = gone.due; w.held = gone.held.clone(); }
         Some(gone)
     }
-    /// A chat was deleted: it leaves its group, and chats waiting for it are held until the user starts or removes them.
-    pub fn forget(&mut self, chat: &str) { self.unlink(chat); self.hold(chat, "was deleted"); }
+    /// A chat was deleted: nothing is merged into it any more, and chats waiting for it are held until the user starts or
+    /// removes them.
+    pub fn forget(&mut self, chat: &str) { self.merges.retain(|m| m.into != chat); self.hold(chat, "was deleted"); }
+}
+
+/// What `@[...]` holds for a chat. A title another chat has too gets the end of the chat's id.
+pub fn chat_token(title: &str, id: &str, shared: bool) -> String {
+    let title = title.replace(['[', ']'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !shared { return format!("@[{title}]"); }
+    let tail: String = id.chars().skip(id.chars().count().saturating_sub(4)).collect();
+    format!("@[{title} #{tail}]")
+}
+
+/// A chat as text, oldest turn first: (what the user said, what the agent reported). Past `most` characters the start goes.
+pub fn transcript(turns: &[(String, String)], most: usize) -> String {
+    let all = turns.iter().map(|(you, it)| format!("User:\n{}\n\nAgent:\n{}", you.trim(), it.trim())).collect::<Vec<_>>().join("\n\n");
+    let n = all.chars().count();
+    if n <= most { return all; }
+    format!("(earlier part cut)\n{}", all.chars().skip(n - most).collect::<String>())
+}
+
+/// What the chat is told when a fork is merged back into it.
+pub fn merged(title: &str, turns: &[(String, String)]) -> String {
+    format!("\n\n# Work merged back from a fork\nThe user forked this conversation as \"{title}\", worked there and merged it back. Treat it as work already done (the message above is the task).\n<fork>\n{}\n</fork>", transcript(turns, 24_000))
 }
 
 /// What a chat started by another is told about it, after the user's own prompt.
@@ -165,23 +179,30 @@ mod tests {
     fn w(after: &str, prompt: &str) -> Waiting { Waiting::new(after, prompt, None, PermissionMode::WorkspaceWrite, vec![]) }
 
     #[test]
-    fn linking_joins_makes_and_dissolves_groups() {
+    fn one_forks_work_waits_at_a_time() {
+        let m = |from: &str, context: &str| Merge { from: from.into(), into: "a".into(), context: context.into() };
         let mut b = Board::default();
-        assert!(b.link("a", "a", "x").is_none());
-        let g = b.link("b", "a", "Login").unwrap();
-        assert_eq!(b.link("c", "b", "ignored"), Some(g.clone()));
-        assert_eq!(b.link("a", "d", "ignored"), Some(g.clone()), "a chat without a group joins the other's");
-        assert_eq!(b.groups, vec![Group { id: g.clone(), name: "Login".into(), chats: ["a", "b", "c", "d"].map(String::from).to_vec() }]);
-        let h = b.link("e", "f", "Other").unwrap();
-        b.join("a", &h);
-        assert_eq!((b.group_of("a").unwrap().id.clone(), b.groups[0].chats.len()), (h.clone(), 3));
-        b.rename(&h, "  New   name ");
-        b.rename(&h, "   ");
-        assert_eq!(b.group_of("a").unwrap().name, "New name");
-        b.unlink("a"); b.unlink("e");
-        assert!(b.group_of("f").is_none(), "one chat isn't a group");
-        b.ungroup(&g);
-        assert!(b.groups.is_empty());
+        assert!(b.merge(m("fork", "one")));
+        assert!(b.merge(m("fork", "two")), "the same fork again replaces it");
+        assert!(!b.merge(m("other", "x")));
+        assert_eq!((b.merges.len(), b.merge_into("a").unwrap().context.as_str()), (1, "two"));
+        b.forget("a");
+        assert!(b.merges.is_empty());
+        // A board from a build with chat groups still loads.
+        let old: Board = serde_json::from_str(r#"{"groups":[{"id":"g","name":"n","chats":["a","b"]}],"waiting":[]}"#).unwrap();
+        assert_eq!(old, Board::default());
+    }
+
+    #[test]
+    fn a_chat_is_named_and_written_out() {
+        assert_eq!(chat_token("Fix [the]  header", "20261226-000000-abc123", false), "@[Fix the header]");
+        assert_eq!(chat_token("Fix", "20261226-000000-abc123", true), "@[Fix #c123]");
+        let t = [("do it".to_string(), "done".to_string()), ("again".into(), "é".repeat(50))];
+        assert_eq!(transcript(&t[..1], 100), "User:\ndo it\n\nAgent:\ndone");
+        let cut = transcript(&t, 20);
+        assert!(cut.starts_with("(earlier part cut)") && cut.ends_with('é') && cut.chars().count() == 39);
+        assert!(merged("Spike", &t[..1]).contains("\"Spike\""));
+        assert!(crate::skills::mention_tokens("see @[Fix the header]").is_empty(), "a chat is not a skill");
     }
 
     #[test]
@@ -227,7 +248,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(Board::load(d.path()), Board::default());
         let mut b = Board::default();
-        b.link("b", "a", "Login");
+        b.merge(Merge { from: "b".into(), into: "a".into(), context: "c".into() });
         b.waiting.push(w("a", "next"));
         b.save(d.path()).unwrap();
         assert_eq!(Board::load(d.path()), b);

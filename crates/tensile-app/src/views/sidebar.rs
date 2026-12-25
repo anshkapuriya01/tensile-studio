@@ -250,35 +250,16 @@ fn account_row(ui: &mut Ui, s: &mut State) {
     }
 }
 
-/// The chat being dragged onto another.
-struct Held(String);
+/// The chat being dragged to a message box.
+pub(crate) struct Held(pub String);
 
-/// The project's chats, newest first. A group stands where its newest chat would.
+/// The project's chats, newest first.
 fn chats(ui: &mut Ui, s: &mut State, threads: &[ThreadInfo]) {
     let board = s.board();
     // Waiting chats whose predecessor was deleted have no row to sit under.
     let known = |id: &str| threads.iter().any(|t| t.id == id) || board.waiting.iter().any(|w| w.id == id);
     for q in board.waiting.iter().filter(|q| !q.here && !known(&q.after)) { waiting_row(ui, s, &board, q, 0.0); }
-    let mut drawn: Vec<&str> = vec![];
-    for th in threads {
-        let Some(g) = board.group_of(&th.id) else { chat(ui, s, &board, th); continue };
-        if drawn.contains(&g.id.as_str()) { continue; }
-        drawn.push(&g.id);
-        ui.add_space(3.0);
-        egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin { left: 0, right: 0, top: 1, bottom: 2 }).show(ui, |ui| {
-            let members: Vec<&ThreadInfo> = threads.iter().filter(|t| g.chats.contains(&t.id)).collect();
-            if group_head(ui, s, g, &members) { for m in members { chat(ui, s, &board, m); } }
-        });
-        ui.add_space(3.0);
-    }
-    // Out of a group again: shown only while one of its chats is held.
-    let held = egui::DragAndDrop::payload::<Held>(ui.ctx()).filter(|h| board.group_of(&h.0).is_some());
-    if let Some(h) = held {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.contains_pointer() { LIFT } else { RAISED });
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Drop here to unlink", t::ui(11.5), TEXT2);
-        if resp.dnd_release_payload::<Held>().is_some() { s.unlink_chat(&h.0); }
-    }
+    for th in threads { chat(ui, s, &board, th); }
 }
 
 /// A chat and, under it, the ones that start when it is done.
@@ -312,55 +293,15 @@ fn waiting_row(ui: &mut Ui, s: &mut State, board: &tensile_core::board::Board, q
     for next in board.waiting_for(&q.id) { waiting_row(ui, s, board, next, indent + 14.0); }
 }
 
-/// The name over a block of linked chats. A click folds the block; a chat dropped on it joins. Returns whether it is open.
-fn group_head(ui: &mut Ui, s: &mut State, g: &tensile_core::board::Group, members: &[&ThreadInfo]) -> bool {
-    let folded = Id::new(("group-folded", &g.id));
-    let mut open = !w::flag(ui, folded);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
-    let over = resp.dnd_hover_payload::<Held>().is_some();
-    let p = ui.painter().clone();
-    if over { p.rect_filled(rect, CornerRadius::same(8), LIFT); }
-    let ink = if resp.hovered() || over { TEXT } else { TEXT2 };
-    icons::at(&p, pos2(rect.left() + 16.0, rect.center().y), 11.0, if open { Ic::ChevronDown } else { Ic::ChevronRight }, TEXT4);
-    let live = members.iter().any(|m| m.live);
-    let gal = {
-        let mut job = w::job(&g.name, t::ui_m(12.0), ink, 0.0);
-        job.wrap.max_width = rect.width() - 66.0;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
-    p.galley(pos2(rect.left() + 28.0, rect.center().y - gal.size().y / 2.0), gal, ink);
-    let add = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(20.0, 20.0));
-    let plus = ui.interact(add, folded.with("add"), Sense::click()).on_hover_text("New chat in this group");
-    if resp.hovered() || plus.hovered() { icons::at(&p, add.center(), 12.0, Ic::Plus, if plus.hovered() { TEXT } else { TEXT3 }); }
-    else if live && !open { w::paint_orb(ui, Rect::from_center_size(add.center(), vec2(14.0, 14.0)), w::OrbState::Working, Some(ACCENT)); }
-    else { p.text(add.center(), Align2::CENTER_CENTER, members.len().to_string(), t::mono_m(9.0), TEXT4); }
-    if resp.hovered() || plus.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-    if let Some(h) = resp.dnd_release_payload::<Held>() { s.join_group(&h.0, &g.id); }
-    if plus.clicked() { s.new_chat_in(&g.id); }
-    else if resp.clicked() { w::set_flag(ui, folded, open); open = !open; }
-    resp.context_menu(|ui| {
-        ui.set_min_width(170.0);
-        if ui.button("New chat in group").clicked() { s.new_chat_in(&g.id); ui.close(); }
-        if ui.button("Rename group").clicked() { s.group_rename = Some((g.id.clone(), g.name.clone())); ui.close(); }
-        if ui.button("Unlink all").on_hover_text("The chats stay, side by side again").clicked() { s.ungroup(&g.id); ui.close(); }
-    });
-    open
-}
-
 /// A chat: just its name. A small mark on the right only while it works or waits for you.
 fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let (Some(root), Some(last)) = (th.runs.first().and_then(|i| s.runs.get(*i)).cloned(), th.runs.last().and_then(|i| s.runs.get(*i)).cloned()) else { return };
     let selected = s.section == Section::Home && s.selected_thread.as_deref() == Some(th.id.as_str());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click_and_drag());
     let p = ui.painter().clone();
-    // Dropped on another chat it links with it.
+    // Dragged onto a message box it is referenced there.
     resp.dnd_set_drag_payload(Held(th.id.clone()));
-    let over = resp.dnd_hover_payload::<Held>().is_some_and(|h| h.0 != th.id);
-    if let Some(h) = resp.dnd_release_payload::<Held>() { s.link_chats(&h.0, &th.id); }
-    if over { p.rect_filled(rect, CornerRadius::same(8), LIFT); }
-    else if selected { p.rect_filled(rect, CornerRadius::same(8), RAISED2); } else if resp.hovered() { p.rect_filled(rect, CornerRadius::same(8), RAISED); }
+    if selected { p.rect_filled(rect, CornerRadius::same(8), RAISED2); } else if resp.hovered() { p.rect_filled(rect, CornerRadius::same(8), RAISED); }
     let mark_w = if th.live || th.pending.is_some() { 22.0 } else { 0.0 };
     let g = {
         let mut job = w::job(&root.title, if selected { t::ui_m(12.5) } else { t::ui(12.5) }, if selected { TEXT } else { TEXT2 }, 0.0);
@@ -371,8 +312,7 @@ fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
         ui.fonts_mut(|f| f.layout_job(job))
     };
     p.galley(pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, TEXT);
-    if over { icons::at(&p, pos2(rect.right() - 13.0, rect.center().y), 13.0, Ic::Link, TEXT); }
-    else if th.live {
+    if th.live {
         let live_run = th.runs.iter().rev().filter_map(|i| s.runs.get(*i)).find(|r| r.status.is_active()).unwrap_or(&last);
         let state = crate::bridge::g("orbs::OrbState::for_run", || w::OrbState::for_run(live_run)).unwrap_or(w::OrbState::Working);
         w::paint_orb(ui, egui::Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(14.0, 14.0)), state, Some(agent_color(&last.agent.family)));
@@ -384,7 +324,7 @@ fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
         // Its name goes along with the pointer.
         if let Some(at) = ui.ctx().pointer_interact_pos() {
             let top = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("held-chat")));
-            crate::views::dock::plate(&top, at + vec2(0.0, -10.0), &crate::flow::first_line(&root.title), "link with…");
+            plate(&top, at + vec2(0.0, -10.0), &crate::flow::first_line(&root.title), "drop on the message box");
         }
     }
     let status = s.chat_state(th);
@@ -401,27 +341,31 @@ fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
         ui.set_min_width(180.0);
         if th.live && ui.button("Stop").clicked() { s.stop_thread(&id); ui.close(); }
         if th.live && ui.button("Start a chat after this one").on_hover_text("Write it now; it starts by itself when this chat is done").clicked() { s.new_chat(); s.start_after = Some(id.clone()); ui.close(); }
-        let board = s.board();
-        let group = board.group_of(&id).cloned();
-        let others: Vec<String> = s.threads().into_iter().map(|x| x.id).filter(|x| *x != id && !group.as_ref().is_some_and(|g| g.chats.contains(x))).take(14).collect();
-        if !others.is_empty() {
-            ui.menu_button("Link with", |ui| {
-                ui.set_min_width(220.0);
-                for o in others {
-                    let name: String = s.chat_name(&o).unwrap_or_default().chars().take(44).collect();
-                    if ui.button(name).clicked() { s.link_chats(&id, &o); ui.close(); }
-                }
-            });
-        }
-        if let Some(g) = &group {
-            if ui.button("New chat in this group").clicked() { s.new_chat_in(&g.id); ui.close(); }
-            if ui.button("Unlink").clicked() { s.unlink_chat(&id); ui.close(); }
+        if ui.button("Fork chat").on_hover_text("A copy up to the last reply, to try something on the side").clicked() { s.fork_chat(&id, None); ui.close(); }
+        if let Some(parent) = s.parent_of(&id) {
+            let into: String = s.chat_name(&parent).unwrap_or_default().chars().take(32).collect();
+            if ui.button(format!("Merge back into {into}")).clicked() { s.merge_back(&id); ui.close(); }
         }
         if ui.button("Rename chat").clicked() { s.rename = Some((root.id.clone(), root.title.clone())); ui.close(); }
         if ui.add_enabled(!th.live, egui::Button::new("Compact context")).on_hover_text("Replace the history with a summary to cut token use").clicked() { s.compact_thread(&id, None); ui.close(); }
         if ui.button("Open run details").clicked() { s.selected_run = Some(last_id.clone()); s.section = Section::Runs; ui.close(); }
         if ui.add_enabled(!th.live, egui::Button::new("Delete chat")).clicked() { s.delete_thread(&id); ui.close(); }
     });
+}
+
+/// The name of what the pointer is on, on a small solid plate above it.
+pub fn plate(p: &egui::Painter, foot: egui::Pos2, name: &str, more: &str) {
+    let a = p.layout_no_wrap(name.to_string(), t::ui_m(12.0), INK);
+    let b = p.layout_no_wrap(more.to_string(), t::ui(11.0), mix(TEXT, INK, 0.62));
+    let gap = if more.is_empty() { 0.0 } else { 8.0 };
+    let size = vec2(a.size().x + gap + b.size().x + 20.0, 26.0);
+    let screen = p.ctx().content_rect().shrink(6.0);
+    let left = (foot.x - size.x / 2.0).min(screen.right() - size.x).max(screen.left());
+    let r = Rect::from_min_size(pos2(left, foot.y - size.y), size);
+    p.rect_filled(r, CornerRadius::same(8), TEXT);
+    let y = |g: &egui::Galley| r.center().y - g.size().y / 2.0;
+    p.galley(pos2(r.left() + 10.0, y(&a)), a.clone(), INK);
+    p.galley(pos2(r.left() + 10.0 + a.size().x + gap, y(&b)), b, INK);
 }
 
 #[allow(dead_code)]

@@ -58,7 +58,6 @@ impl State {
         self.selected_thread = None;
         self.correction = None;
         self.focus_composer = true;
-        self.start_group = None;
         self.start_after = None;
     }
 }
@@ -193,7 +192,6 @@ impl eframe::App for App {
         views::palette::show(ctx, s);
         views::overlays::permission(ctx, s);
         views::overlays::rename(ctx, s);
-        views::tasks::rename_group(ctx, s);
         views::tasks::tasks(ctx, s);
         views::tasks::resets(ctx, s);
         views::update::sheet(ctx, s);

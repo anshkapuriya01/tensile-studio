@@ -12,7 +12,7 @@ use tensile_core::exec::effort;
 use tensile_core::PermissionMode;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Cmd { New, After, Tasks, Activity, Usage, Resets, Skills, Plugins, Model, Effort, Permissions, Link, Unlink, Compact, Stop, Rename, Changes, Files, Terminal, Run, Settings, Help }
+enum Cmd { New, After, Tasks, Activity, Usage, Resets, Skills, Plugins, Model, Effort, Permissions, Fork, Merge, Compact, Stop, Rename, Changes, Files, Terminal, Run, Settings, Help }
 
 struct Spec { name: &'static str, also: &'static str, help: &'static str, ic: Ic, cmd: Cmd, place: Place }
 /// Where a command makes sense: anywhere, only in the new-chat box, or only in a chat.
@@ -30,8 +30,8 @@ const COMMANDS: [Spec; 22] = [
     Spec { name: "permissions", also: "access mode sandbox", help: "What agents may do", ic: Ic::Shield, cmd: Cmd::Permissions, place: Place::Any },
     Spec { name: "skills", also: "library", help: "Browse and manage skills", ic: Ic::Bulb, cmd: Cmd::Skills, place: Place::Any },
     Spec { name: "plugins", also: "connectors mcp", help: "Turn connectors on or off", ic: Ic::Plug, cmd: Cmd::Plugins, place: Place::Any },
-    Spec { name: "link", also: "group join", help: "Link this chat with another", ic: Ic::Link, cmd: Cmd::Link, place: Place::Chat },
-    Spec { name: "unlink", also: "group leave", help: "Take this chat out of its group", ic: Ic::Unlink, cmd: Cmd::Unlink, place: Place::Chat },
+    Spec { name: "fork", also: "side branch copy", help: "Fork from the last reply", ic: Ic::Link, cmd: Cmd::Fork, place: Place::Chat },
+    Spec { name: "merge", also: "back fork", help: "Merge this fork back into the chat it came from", ic: Ic::Unlink, cmd: Cmd::Merge, place: Place::Chat },
     Spec { name: "compact", also: "summary context", help: "Replace this chat's history with a summary", ic: Ic::Compact, cmd: Cmd::Compact, place: Place::Chat },
     Spec { name: "stop", also: "cancel", help: "Stop the working agent", ic: Ic::Stop, cmd: Cmd::Stop, place: Place::Chat },
     Spec { name: "rename", also: "title name", help: "Rename this chat", ic: Ic::Pen, cmd: Cmd::Rename, place: Place::Chat },
@@ -48,7 +48,7 @@ const COMMANDS: [Spec; 22] = [
 enum Act {
     /// Puts text into the box and goes on (a command that wants a choice, a skill's token).
     Fill(String),
-    Do(Cmd), Model(String), Effort(String, String), Permission(PermissionMode), Connector(String), Connectors, After(String), Link(String), Rename(String),
+    Do(Cmd), Model(String), Effort(String, String), Permission(PermissionMode), Connector(String), Connectors, After(String), Rename(String),
 }
 
 #[derive(Clone)]
@@ -68,7 +68,7 @@ fn split(text: &str) -> Option<(&str, Option<&str>)> {
     Some(match line.split_once(' ') { Some((c, rest)) => (c, Some(rest.trim_start())), None => (line, None) })
 }
 
-fn asks(c: Cmd) -> bool { matches!(c, Cmd::Model | Cmd::Effort | Cmd::Permissions | Cmd::Plugins | Cmd::After | Cmd::Link | Cmd::Rename) }
+fn asks(c: Cmd) -> bool { matches!(c, Cmd::Model | Cmd::Effort | Cmd::Permissions | Cmd::Plugins | Cmd::After | Cmd::Rename) }
 
 fn items(s: &mut State, text: &str, chat: Option<&str>) -> Vec<Item> {
     let Some((word, rest)) = split(text) else { return vec![] };
@@ -115,14 +115,6 @@ fn choices(s: &mut State, c: Cmd, rest: &str, chat: Option<&str>) -> Vec<Item> {
         Cmd::After => {
             let list: Vec<Item> = s.followable().into_iter().map(|(id, name)| item(Ic::Clock, name, if id.starts_with("next-") { "Waiting itself, so this starts after it" } else { "Working now" }, Act::After(id))).collect();
             if list.is_empty() { return vec![item(Ic::Info, "No chat is working right now", "Start one first, then schedule the next", Act::Fill(String::new()))]; }
-            list
-        }
-        Cmd::Link => {
-            let me = chat.unwrap_or_default();
-            let mine: Vec<String> = s.board().group_of(me).map(|g| g.chats.clone()).unwrap_or_default();
-            let ids: Vec<String> = s.threads().into_iter().map(|t| t.id).filter(|i| i != me && !mine.contains(i)).collect();
-            let list: Vec<Item> = ids.into_iter().filter_map(|id| Some(item(Ic::Link, s.chat_name(&id)?, s.board().group_of(&id).map(|g| format!("In {}", g.name)).unwrap_or_default(), Act::Link(id)))).collect();
-            if list.is_empty() { return vec![item(Ic::Info, "No other chat to link with", "", Act::Fill(String::new()))]; }
             list
         }
         Cmd::Rename => return vec![if rest.trim().is_empty() { item(Ic::Pen, "Type the new name", "", Act::Fill("/rename ".into())) } else { item(Ic::Pen, format!("Rename to \"{}\"", rest.trim()), "", Act::Rename(rest.trim().into())) }],
@@ -203,7 +195,6 @@ fn run(s: &mut State, act: Act, chat: Option<&str>) {
         }
         Act::Connectors => s.section = Section::Connectors,
         Act::After(id) => s.start_after = Some(id),
-        Act::Link(id) => if let Some(c) = chat { s.link_chats(c, &id) },
         Act::Rename(name) => if let Some(root) = chat.and_then(|c| s.runs.iter().filter(|r| r.thread() == c).min_by_key(|r| r.started_at)).map(|r| r.id.clone()) { s.retitle(&root, name) },
         Act::Do(c) => match c {
             Cmd::New => s.new_chat(),
@@ -212,7 +203,8 @@ fn run(s: &mut State, act: Act, chat: Option<&str>) {
             Cmd::Usage => { s.section = Section::Library; s.library_tab = LibraryTab::Usage; }
             Cmd::Resets => s.open_resets(),
             Cmd::Skills => { s.section = Section::Library; s.library_tab = LibraryTab::Skills; }
-            Cmd::Unlink => if let Some(c) = chat { s.unlink_chat(c) },
+            Cmd::Fork => if let Some(c) = chat { s.fork_chat(c, None) },
+            Cmd::Merge => if let Some(c) = chat { s.merge_back(c) },
             // It adds a run, and the chat on screen is drawn from run indices: next frame.
             Cmd::Compact => if let Some(c) = chat.map(String::from) { s.later(move |s| { s.compact_thread(&c, None); }) },
             Cmd::Stop => if let Some(c) = chat { s.stop_thread(c) },
@@ -222,7 +214,7 @@ fn run(s: &mut State, act: Act, chat: Option<&str>) {
             Cmd::Run => if s.workspace.is_some() { s.start_dev_server() } else { s.toast("Open a project first.", true) },
             Cmd::Settings => s.section = Section::Settings,
             Cmd::Help => s.ov.guide = true,
-            Cmd::After | Cmd::Model | Cmd::Effort | Cmd::Permissions | Cmd::Plugins | Cmd::Link | Cmd::Rename => {}
+            Cmd::After | Cmd::Model | Cmd::Effort | Cmd::Permissions | Cmd::Plugins | Cmd::Rename => {}
         },
     }
 }

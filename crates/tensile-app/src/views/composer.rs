@@ -1,7 +1,7 @@
 //! Chat input (Return sends, Shift+Return adds a line), @skill suggestions, the skill picker, attachment chips,
 //! the permission indicator and the Home composer card (ChatInput.swift, SkillMentionViews.swift, ComposerCard).
 use crate::bridge::{self, g};
-use crate::state::{Section, State};
+use crate::state::State;
 use crate::theme::{self as t, *};
 use crate::views;
 use crate::widgets as w;
@@ -26,21 +26,28 @@ pub fn chat_input(ui: &mut Ui, id: Id, text: &mut String, hint: &str, font_size:
     send
 }
 
-/// Chips under the input for the partial `@token` being typed; clicking completes it.
-pub fn mention_strip(ui: &mut Ui, s: &State, text: &mut String, input_id: Id) {
+/// Chips under the input for the partial `@token` being typed: chats to reference, then skills. Clicking completes it.
+pub fn mention_strip(ui: &mut Ui, s: &mut State, text: &mut String, input_id: Id, chat: Option<&str>) {
     let Some(Some(partial)) = g("skills::trailing_partial", || tc::skills::trailing_partial(text)) else { return };
     let skills = s.skills.clone();
-    let Some(sugg) = g("skills::suggestions_for", || tc::skills::suggestions_for(&partial, &skills, 8)) else { return };
-    if sugg.is_empty() { return; }
+    let sugg = g("skills::suggestions_for", || tc::skills::suggestions_for(&partial, &skills, 8)).unwrap_or_default();
+    let q = partial.to_lowercase();
+    let chats: Vec<(String, String)> = s.chat_tokens().into_iter().filter(|(_, id)| Some(id.as_str()) != chat)
+        .filter_map(|(token, id)| Some((token, s.chat_name(&id)?))).filter(|(_, name)| name.to_lowercase().contains(&q)).take(4).collect();
+    if sugg.is_empty() && chats.is_empty() { return; }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let mut put = None;
+        for (token, name) in chats {
+            let short: String = if name.chars().count() > 36 { format!("{}…", name.chars().take(35).collect::<String>()) } else { name };
+            if pill(ui, &format!("Chat: {short}"), SKY).on_hover_text("Reference this chat: the agent reads it when it needs to").clicked() { put = Some(token); }
+        }
         for sg in sugg {
-            let label = format!("{}  {}", sg.token, sg.title);
-            let r = pill(ui, &label, if sg.is_category { WARM } else { TEXT2 });
-            if r.clicked() {
-                if let Some(nt) = g("skills::complete", || tc::skills::complete(text, &sg.token)) { *text = nt; }
-                ui.ctx().memory_mut(|m| m.request_focus(input_id));
-            }
+            if pill(ui, &format!("{}  {}", sg.token, sg.title), if sg.is_category { WARM } else { TEXT2 }).clicked() { put = Some(sg.token); }
+        }
+        if let Some(token) = put {
+            if let Some(nt) = g("skills::complete", || tc::skills::complete(text, &token)) { *text = nt; }
+            ui.ctx().memory_mut(|m| m.request_focus(input_id));
         }
     });
 }
@@ -195,12 +202,12 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
     let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 6 }).show(ui, |ui| {
-            let hint = if new_project { "A habit tracker with 30-day streaks that works well on a phone" } else { "Ask anything  (@ for skills, / for commands)" };
+            let hint = if new_project { "A habit tracker with 30-day streaks that works well on a phone" } else { "Ask anything  (@ for skills and chats, / for commands)" };
             let focus = std::mem::take(&mut s.focus_composer);
             let mut text = std::mem::take(&mut s.composer);
             menu = views::slash::keys(ui, s, &mut text, input_id, None);
             let send = chat_input(ui, input_id, &mut text, hint, 15.0, 76.0, 240.0, focus);
-            mention_strip(ui, s, &mut text, input_id);
+            mention_strip(ui, s, &mut text, input_id, None);
             s.composer = text;
             if send {
                 if s.composer.trim().ends_with('\n') { s.composer = s.composer.trim_end().to_string(); }
@@ -248,17 +255,23 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
                 if let Some(sg) = sugg { suggestion_line(ui, s, &sg); }
             });
         }
-    }).response.rect;
+    }).response;
+    // A chat dragged here from the sidebar is referenced.
+    if let Some(held) = card.dnd_release_payload::<views::sidebar::Held>() {
+        let mut text = std::mem::take(&mut s.composer);
+        s.reference_chat(&held.0, &mut text);
+        s.composer = text;
+        s.focus_composer = true;
+    }
+    let card = card.rect;
     if !menu.is_empty() {
         let mut text = std::mem::take(&mut s.composer);
-        views::slash::show(ui, s, &menu, &mut text, input_id, None, card, false);
+        views::slash::show(ui, s, &menu, &mut text, input_id, None, card, true);
         s.composer = text;
     }
-    let _ = Section::Home;
 }
 
-/// When the new chat starts: now, or by itself once another chat is done. Shown while there is one to wait for. Says
-/// too when the new chat joins a group.
+/// When the new chat starts: now, or by itself once another chat is done. Shown while there is one to wait for.
 fn after_menu(ui: &mut Ui, s: &mut State, tight: bool) {
     let capsule = |ui: &mut Ui, ic: crate::icons::Ic, label: &str, ink: egui::Color32| {
         let label: String = if label.chars().count() > 20 { format!("{}…", label.chars().take(19).collect::<String>()) } else { label.into() };
@@ -270,9 +283,6 @@ fn after_menu(ui: &mut Ui, s: &mut State, tight: bool) {
         if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         resp
     };
-    if let Some(name) = s.start_group.as_ref().and_then(|g| s.board().groups.into_iter().find(|x| x.id == *g)).map(|g| g.name) {
-        if capsule(ui, crate::icons::Ic::Link, &name, TEXT).on_hover_text(format!("This chat joins the group \"{name}\". Click to start it on its own.")).clicked() { s.start_group = None; }
-    }
     let list = s.followable();
     // The chat it was waiting for is gone: say so by going back to "now".
     if s.start_after.as_ref().is_some_and(|a| s.chat_name(a).is_none()) { s.start_after = None; }

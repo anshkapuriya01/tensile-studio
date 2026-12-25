@@ -4,7 +4,6 @@ pub mod changes;
 pub mod cloud;
 pub mod composer;
 pub mod connectors;
-pub mod dock;
 pub mod explorer;
 pub mod first_run;
 pub mod guide;

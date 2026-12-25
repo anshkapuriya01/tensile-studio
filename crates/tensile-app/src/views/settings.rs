@@ -173,7 +173,7 @@ fn agents(ui: &mut Ui, s: &mut State) {
 }
 
 fn appearance(ui: &mut Ui, s: &mut State) {
-    row(ui, "Magnification", "Items grow under the pointer, like the macOS Dock: the sidebar, the agents on Home and this list.", |ui| { w::switch(ui, &mut s.settings.magnify); });
+    row(ui, "Magnification", "Items grow under the pointer, like the macOS Dock: the sidebar and this list.", |ui| { w::switch(ui, &mut s.settings.magnify); });
     if s.settings.magnify {
         let (min, max) = tensile_core::settings::MAGNIFY;
         w::hairline(ui);
