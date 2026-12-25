@@ -163,13 +163,17 @@ pub fn full_image(ctx: &egui::Context, p: &Path) -> Option<Result<TextureHandle,
 /// Pixel size of an image file (without decoding the whole thing).
 pub fn image_size(p: &Path) -> Option<(u32, u32)> { image::image_dimensions(p).ok() }
 
+/// How long a failed avatar fetch waits before trying again.
+const AVATAR_RETRY: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(30) };
+
 /// A small round-trip-cached texture for a remote image (the GitHub avatar shown in the sidebar and Cloud connect).
 /// `rt` must be the app's own tokio runtime — this blocks on it from a plain worker thread, never from inside the
 /// runtime itself, so it can't deadlock or panic with "cannot start a runtime from within a runtime".
+/// A failure is tried again after `AVATAR_RETRY`: one missed fetch at launch must not hide the photo until the app quits.
 pub fn avatar(ctx: &egui::Context, rt: &Arc<tokio::runtime::Runtime>, url: &str) -> Option<Result<TextureHandle, ()>> {
     let key = format!("avatar:{url}");
     let (url, rt) = (url.to_string(), rt.clone());
-    texture(ctx, &key, move || {
+    let tex = texture(ctx, &key, move || {
         let bytes = rt.block_on(async {
             let resp = reqwest::Client::new().get(&url).timeout(Duration::from_secs(10)).send().await.ok()?;
             if !resp.status().is_success() { return None; }
@@ -179,7 +183,17 @@ pub fn avatar(ctx: &egui::Context, rt: &Arc<tokio::runtime::Runtime>, url: &str)
         let img = if img.width().max(img.height()) > 128 { img.thumbnail(128, 128) } else { img };
         let rgba = img.to_rgba8();
         Some(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
-    })
+    });
+    if let Some(Err(())) = tex {
+        let retry = egui::Id::new(("avatar-retry", key.as_str()));
+        let due = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(retry, || Instant::now() + AVATAR_RETRY));
+        let left = due.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            ctx.data_mut(|d| { d.remove::<Instant>(retry); d.remove::<Result<TextureHandle, ()>>(egui::Id::new(("media-tex", key.as_str()))); });
+        }
+        ctx.request_repaint_after(left);
+    }
+    tex
 }
 
 // MARK: audio and video facts
@@ -467,6 +481,32 @@ mod tests {
         let b = parse_ppm(&mut r).unwrap();
         assert_eq!(b.pixels[0], egui::Color32::from_rgb(1, 2, 3));
         assert!(parse_ppm(&mut r).is_none());
+    }
+
+    #[test]
+    fn a_failed_avatar_fetch_is_tried_again() {
+        use std::io::{Read, Write};
+        let png = include_bytes!("../assets/logos/github.png");
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a", server.local_addr().unwrap());
+        std::thread::spawn(move || for (status, body) in [("503 Unavailable", &b""[..]), ("200 OK", &png[..])] {
+            let (mut sock, _) = server.accept().unwrap();
+            let _ = sock.read(&mut [0u8; 4096]);
+            let _ = write!(sock, "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            let _ = sock.write_all(body);
+        });
+        let rt = Arc::new(tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap());
+        let ctx = egui::Context::default();
+        let (start, mut failed) = (Instant::now(), false);
+        while start.elapsed() < Duration::from_secs(10) {
+            match avatar(&ctx, &rt, &url) {
+                Some(Ok(_)) => { assert!(failed, "the first answer was a 503"); return; }
+                Some(Err(())) => failed = true,
+                None => {}
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the photo never loaded (first fetch failed: {failed})");
     }
 
     #[test]
