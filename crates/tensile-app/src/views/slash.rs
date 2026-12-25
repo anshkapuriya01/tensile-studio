@@ -12,14 +12,14 @@ use tensile_core::exec::effort;
 use tensile_core::PermissionMode;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Cmd { New, After, Tasks, Activity, Usage, Resets, Skills, Plugins, Model, Effort, Permissions, Link, Unlink, Compact, Stop, Rename, Changes, Files, Terminal, Run, Pet, Settings, Help }
+enum Cmd { New, After, Tasks, Activity, Usage, Resets, Skills, Plugins, Model, Effort, Permissions, Link, Unlink, Compact, Stop, Rename, Changes, Files, Terminal, Run, Settings, Help }
 
 struct Spec { name: &'static str, also: &'static str, help: &'static str, ic: Ic, cmd: Cmd, place: Place }
 /// Where a command makes sense: anywhere, only in the new-chat box, or only in a chat.
 #[derive(Clone, Copy, PartialEq)]
 enum Place { Any, New, Chat }
 
-const COMMANDS: [Spec; 23] = [
+const COMMANDS: [Spec; 22] = [
     Spec { name: "after", also: "schedule queue next", help: "Start this as a new chat when another one is done", ic: Ic::Clock, cmd: Cmd::After, place: Place::New },
     Spec { name: "tasks", also: "running queue", help: "Chats that work, wait for you or start next", ic: Ic::Runs, cmd: Cmd::Tasks, place: Place::Any },
     Spec { name: "activity", also: "runs history log", help: "Every run here, with tools, files and tokens", ic: Ic::Chart, cmd: Cmd::Activity, place: Place::Any },
@@ -40,7 +40,6 @@ const COMMANDS: [Spec; 23] = [
     Spec { name: "run", also: "localhost dev server start", help: "Run the project on localhost", ic: Ic::Play, cmd: Cmd::Run, place: Place::Any },
     Spec { name: "files", also: "explorer", help: "Show or hide the files", ic: Ic::PanelRight, cmd: Cmd::Files, place: Place::Any },
     Spec { name: "terminal", also: "shell", help: "Show or hide the terminal", ic: Ic::Terminal, cmd: Cmd::Terminal, place: Place::Any },
-    Spec { name: "pet", also: "babe character feed", help: "Dress up the one on your message box", ic: Ic::Shirt, cmd: Cmd::Pet, place: Place::Any },
     Spec { name: "settings", also: "preferences", help: "Open Settings", ic: Ic::Gear, cmd: Cmd::Settings, place: Place::Any },
     Spec { name: "help", also: "guide", help: "How Tensile works", ic: Ic::Help, cmd: Cmd::Help, place: Place::Any },
 ];
@@ -221,7 +220,6 @@ fn run(s: &mut State, act: Act, chat: Option<&str>) {
             Cmd::Files => s.show_explorer = !s.show_explorer,
             Cmd::Terminal => { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
             Cmd::Run => if s.workspace.is_some() { s.start_dev_server() } else { s.toast("Open a project first.", true) },
-            Cmd::Pet => s.ov.pet = true,
             Cmd::Settings => s.section = Section::Settings,
             Cmd::Help => s.ov.guide = true,
             Cmd::After | Cmd::Model | Cmd::Effort | Cmd::Permissions | Cmd::Plugins | Cmd::Link | Cmd::Rename => {}

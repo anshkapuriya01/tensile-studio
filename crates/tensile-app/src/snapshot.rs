@@ -172,7 +172,7 @@ impl Driver {
                 eprintln!("[snapshot] chat \"{}\" {} group {:?} started after {:?}", runs[0].title, s.chat_state(&th), b.group_of(&th.id).map(|g| &g.name), runs[0].environment.get(tensile_core::board::STARTED_AFTER).and_then(|c| s.chat_name(c)));
                 for r in runs { eprintln!("[snapshot]   you: {:?} notes: {:?} it: {:?}", r.prompt, r.notes().collect::<Vec<_>>(), r.answer().chars().take(300).collect::<String>()); }
             }
-            eprintln!("[snapshot] on {:?} / {:?}, box {:?} (cursor in it: {}), tasks {}, pet {}", s.section, s.library_tab, s.composer, ctx.memory(|m| m.has_focus(egui::Id::new("composer-input"))), s.ov.tasks, s.ov.pet);
+            eprintln!("[snapshot] on {:?} / {:?}, box {:?} (cursor in it: {}), tasks {}", s.section, s.library_tab, s.composer, ctx.memory(|m| m.has_focus(egui::Id::new("composer-input"))), s.ov.tasks);
             eprintln!("[snapshot] waiting: {:?}", b.waiting.iter().map(|w| (&w.prompt, w.due, &w.held)).collect::<Vec<_>>());
             self.next(200);
             return;
@@ -187,7 +187,7 @@ impl Driver {
         if !self.started {
             self.started = true;
             s.ov.palette = false; s.ov.guide = false; s.ov.first_run = false; s.show_new_project = false; s.show_clone = false;
-            s.ov.tasks = false; s.ov.pet = false; s.ov.resets = None;
+            s.ov.tasks = false; s.ov.resets = None;
             if self.i > 0 && self.steps[self.i - 1].starts_with("slash=") { s.composer.clear(); }
             egui::Popup::close_all(ctx);
             if step != "terminal" { s.show_terminal = false; }
@@ -209,8 +209,6 @@ impl Driver {
                 }
                 "tasks" => s.ov.tasks = true,
                 "resets" => s.open_resets(),
-                "wardrobe" => s.ov.pet = true,
-                "pets" => ctx.data_mut(|d| d.insert_temp(egui::Id::new("snapshot-pets"), true)),
                 // Made-up links and waiting chats on the project's own chats, in memory only.
                 "links" => {
                     s.section = crate::state::Section::Home;

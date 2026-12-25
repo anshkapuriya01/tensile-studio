@@ -15,7 +15,7 @@ use tensile_core::PermissionMode;
 /// one line about it.
 pub const PAGES: [(&str, &str, Ic, &str); 10] = [
     ("Agents", "agents", Ic::Bot, "Permission, default agent, how many chats run at once, where projects go."),
-    ("Appearance", "appearance", Ic::Sliders, "How Tensile moves, and who sits on your message box."),
+    ("Appearance", "appearance", Ic::Sliders, "How Tensile moves."),
     ("Model keys", "cloud model keys", Ic::Key, "API keys for cloud models, kept in the macOS Keychain."),
     ("Service keys", "search and service keys", Ic::Globe, "Web search, scraping, voice and image services the agents can use."),
     ("Agent tools", "agent tools", Ic::Package, "Installers, MarkItDown, images, the browser and what agents may control."),
@@ -183,12 +183,6 @@ fn appearance(ui: &mut Ui, s: &mut State) {
         });
     }
     if w::reduced_motion() { w::wrap(ui, "Reduce Motion is on in macOS, so nothing magnifies.", t::ui(11.0), AMBER); }
-    w::hairline(ui);
-    let name = s.settings.pet.name.clone();
-    row(ui, &name, "Sits on the message box and begs for tokens, going by what your agents say is left. Type /pet anywhere to dress him up.", |ui| {
-        w::switch(ui, &mut s.settings.pet.on);
-        if w::quiet(ui, "Dress up", TEXT, true).clicked() { s.ov.pet = true; }
-    });
 }
 
 fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {

@@ -23,8 +23,6 @@ pub struct Overlays {
     pub first_run: bool,
     /// Working and waiting chats (/tasks).
     pub tasks: bool,
-    /// Dressing up the character on the message box (/pet).
-    pub pet: bool,
     /// Codex's saved limit resets (/resets).
     pub resets: Option<Resets>,
 }

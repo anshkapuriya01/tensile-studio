@@ -1,6 +1,5 @@
 //! The screens. Each `show` takes the app state and an egui `Ui`; heavy work is started through `State` methods,
 //! which run it on the tokio runtime and hand results back before the next frame.
-pub mod babe;
 pub mod changes;
 pub mod cloud;
 pub mod composer;

@@ -196,7 +196,6 @@ impl eframe::App for App {
         views::tasks::rename_group(ctx, s);
         views::tasks::tasks(ctx, s);
         views::tasks::resets(ctx, s);
-        views::babe::wardrobe(ctx, s);
         views::update::sheet(ctx, s);
         views::cloud::sheet(ctx, s);
         views::cloud::confirm_sheet(ctx, s);
@@ -211,11 +210,6 @@ impl eframe::App for App {
         if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-logos"))).unwrap_or(false) {
             egui::Area::new(egui::Id::new("logo-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(760.0); logos::sheet(ui); });
-            });
-        }
-        if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-pets"))).unwrap_or(false) {
-            egui::Area::new(egui::Id::new("pet-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(280.0, 40.0)).show(ctx, |ui| {
-                egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(1120.0); views::babe::sheet(ui); });
             });
         }
         if let Some(d) = &mut self.snap { d.after(ctx); }

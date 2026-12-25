@@ -50,7 +50,7 @@ pub fn plate(p: &Painter, foot: egui::Pos2, name: &str, more: &str) {
 }
 
 /// The agents on this Mac in a row above the message box, with a mark under the chosen one like an open app in the Dock.
-/// Beside the row: the agent under the pointer (else the chosen one) and what is left of its plan, in coins. `area` ends
+/// Beside the row: the agent under the pointer (else the chosen one) and what is left of its plan. `area` ends
 /// at the box's top edge; in a narrow one the logos are smaller, so they all stay in it. Returns the family that was clicked.
 pub fn agents(ui: &mut Ui, s: &State, families: &[(String, usize)], chosen: Option<&str>, area: Rect) -> Option<String> {
     let size = (area.width() / families.len().max(1) as f32 - GAP).clamp(24.0, 44.0);
@@ -85,21 +85,18 @@ pub fn agents(ui: &mut Ui, s: &State, families: &[(String, usize)], chosen: Opti
         let (fam, n) = &families[i];
         let quota = s.available_agents().find(|a| a.family == *fam).and_then(|a| s.quotas.iter().find(|q| q.id == a.provider_id)).and_then(|q| q.highest());
         match quota {
-            Some(w) => (format!("{:.0}% of the {} limit left", (100.0 - w.used_percent).max(0.0), w.name.to_lowercase()), if w.used_percent >= 70.0 { crate::views::quota::level_color(w.used_percent) } else { TEXT3 }, Some(100.0 - w.used_percent)),
-            None => (format!("{n} model{}", if *n == 1 { "" } else { "s" }), TEXT3, None),
+            Some(w) => (format!("{:.0}% of the {} limit left", (100.0 - w.used_percent).max(0.0), w.name.to_lowercase()), if w.used_percent >= 70.0 { crate::views::quota::level_color(w.used_percent) } else { TEXT3 }),
+            None => (format!("{n} model{}", if *n == 1 { "" } else { "s" }), TEXT3),
         }
     };
     // Room for the words once the row has grown, else a small plate over the key.
     let from = area.left() + 2.0 * half + 44.0;
     if area.right() - from >= 170.0 {
         if let Some(i) = named.map(|n| n.1).or_else(|| families.iter().position(|f| Some(f.0.as_str()) == chosen)) {
-            let (more, color, left) = about(i);
+            let (more, color) = about(i);
             let y = base - size / 2.0;
-            // Name, coins and words, or name and words when the agent reports no limit.
-            let up = if left.is_some() { 17.0 } else { 9.0 };
-            p.text(pos2(area.right(), y - up), egui::Align2::RIGHT_CENTER, &families[i].0, t::ui_m(13.0), TEXT);
-            if let Some(l) = left { crate::views::babe::coins(&p, pos2(area.right(), y), l); }
-            p.text(pos2(area.right(), y + up), egui::Align2::RIGHT_CENTER, more, t::ui(11.0), color);
+            p.text(pos2(area.right(), y - 9.0), egui::Align2::RIGHT_CENTER, &families[i].0, t::ui_m(13.0), TEXT);
+            p.text(pos2(area.right(), y + 9.0), egui::Align2::RIGHT_CENTER, more, t::ui(11.0), color);
         }
     } else if let Some((k, i)) = named { plate(&p, pos2(k.center().x, k.top() - 8.0), &families[i].0, &about(i).0); }
     hit

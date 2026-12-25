@@ -20,7 +20,7 @@ env -u NODE_ENV cargo test --workspace             # engine, Swift-compatibility
 | `crates/tensile-core/src/exec/steer.rs`, `codex_live.rs` | Messages to an agent while it works: Claude Code over its input stream, Codex over `codex app-server`, API and local models between two tool calls |
 | `crates/tensile-core/src/board.rs` | Linked chats and chats that wait for another one, per project in `.tensile/board.json` |
 | `crates/tensile-app` | egui UI: sidebar, composer, threads, explorer, Runs, Changes, Library, Connectors, Settings, permission overlay. `TENSILE_FPS=1` prints redraw rate |
-| `crates/tensile-app/src/views/babe.rs`, `slash.rs`, `tasks.rs` | Hungry Babe (the character on the message box), `/` commands, the Tasks sheet |
+| `crates/tensile-app/src/views/slash.rs`, `tasks.rs` | `/` commands, the Tasks sheet |
 | `crates/tensilectl` | CLI: discover, run, ask, prompt, tool, skills, serve, quota, runtimes, permissions, git, runs, suggest, bench, mcp (list, tools, call, ask) |
 
 **Install count.** The app sends a random ID, its version and the OS to `tensile.amplfyd.com` at launch and every six

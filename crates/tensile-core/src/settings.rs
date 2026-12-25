@@ -3,27 +3,6 @@ use crate::model::PermissionMode;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The character that sits on the message box and begs for tokens. What the names of its looks, colours and hats mean is
-/// up to the app that draws it: one it doesn't know falls back to its first.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Pet {
-    /// Shown at all.
-    pub on: bool,
-    /// Says something about your usage in a speech bubble.
-    pub talks: bool,
-    pub name: String,
-    pub look: String,
-    pub color: String,
-    pub hat: String,
-    /// A picture of your own instead of the drawn character.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub picture: Option<String>,
-}
-impl Default for Pet {
-    fn default() -> Pet { Pet { on: true, talks: true, name: "Hungry Babe".into(), look: "babe".into(), color: "peach".into(), hat: "none".into(), picture: None } }
-}
-
 /// Smallest and largest `magnify_percent`.
 pub const MAGNIFY: (i64, i64) = (20, 100);
 
@@ -94,7 +73,6 @@ pub struct StudioSettings {
     /// Sidebar rows grow under the pointer, like the Dock, by `magnify_percent`.
     pub magnify: bool,
     pub magnify_percent: i64,
-    pub pet: Pet,
 }
 
 impl Default for StudioSettings {
@@ -105,7 +83,7 @@ impl Default for StudioSettings {
             default_agent_id: None, image_generation: true, image_model: DEFAULT_IMAGE_MODEL.into(), browser_headed: false,
             auto_update: true, usage_ping: true, auto_compact: true, compact_percent: 60, auto_install_markitdown: true,
             browser_engine: "auto".into(), auto_install_obscura: true, cloud_remote: false, cloud_terminal: false, connectors: vec![],
-            efforts: BTreeMap::new(), magnify: true, magnify_percent: 50, pet: Pet::default(),
+            efforts: BTreeMap::new(), magnify: true, magnify_percent: 50,
         }
     }
 }
@@ -146,7 +124,6 @@ struct RawSettings {
     efforts: Option<BTreeMap<String, String>>,
     magnify: Option<bool>,
     magnify_percent: Option<i64>,
-    pet: Option<serde_json::Value>,
 }
 
 impl From<RawSettings> for StudioSettings {
@@ -182,7 +159,6 @@ impl From<RawSettings> for StudioSettings {
             efforts: r.efforts.unwrap_or_default(),
             magnify: r.magnify.unwrap_or(d.magnify),
             magnify_percent: r.magnify_percent.unwrap_or(d.magnify_percent).clamp(MAGNIFY.0, MAGNIFY.1),
-            pet: r.pet.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(),
         }
     }
 }
@@ -261,7 +237,8 @@ mod tests {
         assert_eq!(StudioSettings::load_from(&tmp), s);
         // Every key Swift wrote is still there (Swift's decoder needs no more than this).
         let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&tmp).unwrap()).unwrap();
-        for k in raw.as_object().unwrap().keys() { assert!(back.get(k).is_some(), "{k} lost"); }
+        // "pet" was a setting of 2.3.0; it is dropped on purpose.
+        for k in raw.as_object().unwrap().keys().filter(|k| *k != "pet") { assert!(back.get(k).is_some(), "{k} lost"); }
         assert!(!std::fs::read_to_string(&tmp).unwrap().contains("\\/"), "slashes unescaped");
     }
 
@@ -277,9 +254,7 @@ mod tests {
     #[test]
     fn effort_applies_only_while_the_agent_offers_it() {
         use crate::model::{AgentDescriptor, AgentKind, Backend};
-        let mut s: StudioSettings = serde_json::from_str(r#"{"efforts":{"codex:x":"max"},"magnifyPercent":900,"pet":{"name":"Gus","hat":"crown"}}"#).unwrap();
-        assert_eq!((s.pet.name.as_str(), s.pet.hat.as_str(), s.pet.look.as_str(), s.pet.on), ("Gus", "crown", "babe", true));
-        assert_eq!(serde_json::from_str::<StudioSettings>(r#"{"pet":7}"#).unwrap().pet, Pet::default(), "a broken entry resets only itself");
+        let mut s: StudioSettings = serde_json::from_str(r#"{"efforts":{"codex:x":"max"},"magnifyPercent":900}"#).unwrap();
         assert_eq!(s.magnify_percent, MAGNIFY.1);
         let mut a = AgentDescriptor::new("codex:x", "X", "Codex CLI", AgentKind::CliAgent, Backend::Codex, "x", "codex");
         assert_eq!(s.effort_for(&a), None);

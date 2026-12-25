@@ -47,8 +47,6 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
                 turn(ui, s, r, i + 1 == runs.len());
                 ui.add_space(26.0);
             }
-            // The character on the reply box stands in front of the conversation's end: leave him his place.
-            if s.settings.pet.on { ui.add_space(views::babe::SMALL * 0.8); }
         });
     });
 
@@ -58,7 +56,6 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let grow_rect = egui::Rect::from_min_size(bottom_rect.min, vec2(bottom_rect.width(), max_bottom.max(bottom_rect.height())));
     let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(grow_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     bottom.set_clip_rect(bottom_rect.intersect(clip));
-    let (mut card, mut above) = (None, None);
     w::centered(&mut bottom, 916.0, 28.0, |ui| {
         ui.add_space(8.0);
         let correcting = s.correction.as_ref().is_some_and(|c| c.thread_id == th.id);
@@ -66,8 +63,8 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
             correction_panel(ui, s);
         } else {
             if let (Some(q), false) = (&th.pending, th.live) { needs_input_banner(ui, s, th, q, &last.agent.short_name()); ui.add_space(10.0); }
-            above = waiting(ui, s, th);
-            card = Some(follow_up_bar(ui, s, th, &last));
+            waiting(ui, s, th);
+            follow_up_bar(ui, s, th, &last);
         }
         ui.add_space(18.0);
     });
@@ -77,19 +74,16 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
         ui.ctx().request_discard("thread reply box height changed");
         ui.ctx().request_repaint();
     }
-    if let Some(card) = card { views::babe::on_reply_box(ui, s, th, &last, card, above.unwrap_or(card.top()), full.intersect(clip)); }
     ui.advance_cursor_after_rect(full);
 }
 
-/// Above the reply box: messages the agent hasn't read yet, and what goes ahead when this chat is done. Returns where
-/// they start.
-fn waiting(ui: &mut Ui, s: &mut State, th: &ThreadInfo) -> Option<f32> {
+/// Above the reply box: messages the agent hasn't read yet, and what goes ahead when this chat is done.
+fn waiting(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let notes = s.unread_notes(&th.id);
     let next: Vec<_> = s.board().waiting_for(&th.id).cloned().collect();
-    if notes.is_empty() && next.is_empty() { return None; }
-    let top = ui.cursor().top();
+    if notes.is_empty() && next.is_empty() { return; }
     const SHOWN: usize = 4;
-    let wide = ui.available_width() - if s.settings.pet.on { views::babe::SMALL + 46.0 } else { 0.0 };
+    let wide = ui.available_width();
     ui.allocate_ui_with_layout(vec2(wide, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(wide);
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -101,7 +95,6 @@ fn waiting(ui: &mut Ui, s: &mut State, th: &ThreadInfo) -> Option<f32> {
         if more > 0 && w::link(ui, &format!("{more} more"), t::ui_m(11.0), TEXT3).clicked() { s.ov.tasks = true; }
     });
     ui.add_space(8.0);
-    Some(top)
 }
 
 fn ruler_id(thread: &str) -> Id { Id::new(("ruler-jump", thread)) }
@@ -526,8 +519,7 @@ fn submit(s: &mut State, th: &ThreadInfo, text: &mut String, chosen: &str) {
     if sent { text.clear(); }
 }
 
-/// The reply box; returns where it is.
-fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) -> egui::Rect {
+fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
     let chosen = s.follow_agent.get(&th.id).cloned().unwrap_or_else(|| last.agent.id.clone());
     let input_id = Id::new(("reply", &th.id));
     // Can the working agent read a message right now?
@@ -579,7 +571,6 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) -> egu
         views::slash::show(ui, s, &menu, &mut text, input_id, Some(&th.id), card, true);
         if !text.is_empty() { s.follow_text.insert(th.id.clone(), text); }
     }
-    card
 }
 
 /// For words that should wait: this chat's next message, or a new chat that starts when this one is done.

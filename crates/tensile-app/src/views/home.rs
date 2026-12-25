@@ -1,5 +1,4 @@
 //! Home: the open thread, or the composer for a new one with live threads as lanes underneath (DashboardView.swift).
-//! Hungry Babe sits on the composer and says what is left to eat; the agents stand on it beside him.
 use crate::bridge;
 use crate::state::{DevPhase, LibraryTab, Section, State};
 use crate::theme::{self as t, *};
@@ -24,11 +23,9 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         w::centered(ui, 780.0, 28.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             title(ui, s);
-            let pet = s.settings.pet.on;
-            let beside = if pet { views::babe::on_home(ui, s) } else { ui.allocate_exact_size(vec2(ui.available_width(), 108.0), egui::Sense::hover()).0 };
-            agents(ui, s, beside);
+            let row = ui.allocate_exact_size(vec2(ui.available_width(), 108.0), egui::Sense::hover()).0;
+            agents(ui, s, row);
             composer::composer_card(ui, s);
-            if pet { views::babe::feet(ui, s); }
             ui.add_space(26.0);
             // The four hints only until the project has a chat (T3 Code shows nothing under the composer).
             if !live.is_empty() { ui.spacing_mut().item_spacing.y = 14.0; lanes(ui, s, &live); } else if s.workspace.is_none() || s.threads().is_empty() { hints(ui, s); }
@@ -43,11 +40,9 @@ fn title(ui: &mut Ui, s: &mut State) {
     let name = s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "What should we build?".into());
     // As large as fits beside the Run control.
     let room = ui.available_width() - if s.workspace.is_some() { 190.0 } else { 0.0 };
-    // What he says is the headline; without him the name is.
-    let large = if s.settings.pet.on && s.settings.pet.talks && s.workspace.is_some() { 28.0 } else { 44.0 };
-    let full = w::galley(ui, &name, t::display(large), TEXT, 0.0).size().x;
+    let full = w::galley(ui, &name, t::display(44.0), TEXT, 0.0).size().x;
     ui.horizontal(|ui| {
-        w::trunc(ui, name, t::display((large * room / full.max(1.0)).clamp(large.min(28.0), large)), TEXT);
+        w::trunc(ui, name, t::display((44.0 * room / full.max(1.0)).clamp(28.0, 44.0)), TEXT);
         if s.workspace.is_some() { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dev_server_control(ui, s)); }
     });
 }
