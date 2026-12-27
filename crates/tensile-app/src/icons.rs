@@ -11,7 +11,7 @@ pub enum Ic {
     Play, Stop, Close, Popout, Copy, Trash, Plus, Minus, Clone, Terminal, Package, Folder, Branch, Compact,
     Search, ChevronDown, Check, Phone, Home, Sliders, Globe, Image, Mic,
     External, Key, BookOpen, Info, Download, Music, Film, FileText, Pause, Volume, VolumeX, Chart, Shield, Bot, Bulb,
-    Expand, ChevronLeft, ChevronRight, Plug, Clock, Link, Unlink,
+    Expand, ChevronLeft, ChevronRight, Plug, Clock, Link, Unlink, Chat, Upload,
 }
 
 /// The old text glyph for an icon button, if it has a drawn icon.
@@ -51,6 +51,16 @@ pub fn from_glyph(g: &str) -> Option<Ic> {
         "🔗" => Ic::Link,
         "⛓" => Ic::Unlink,
         "↩" => Ic::Pen,
+        "🎬" => Ic::Film,
+        "◌" => Ic::Chat,
+        "◉" => Ic::Bot,
+        "◆" | "#" => Ic::Library,
+        "◔" => Ic::Chart,
+        "⬇" | "↓" => Ic::Download,
+        "↑" => Ic::Upload,
+        "▣" => Ic::Image,
+        "▫" => Ic::FileText,
+        "!" | "⛨" => Ic::Shield,
         _ => return None,
     })
 }
@@ -253,6 +263,8 @@ pub fn paint_xf(p: &Painter, rect: Rect, ic: Ic, color: Color32, xf: Xf) {
             seg((12.0, 7.0), (12.0, 21.0));
         }
         Ic::Info => { circle((12.0, 12.0), 9.5); seg((12.0, 16.5), (12.0, 11.5)); dot((12.0, 7.8), 1.2); }
+        Ic::Chat => { line(&[(7.5, 20.0), (3.0, 21.0), (4.2, 16.7), (3.0, 12.0), (4.5, 7.2), (8.2, 4.0), (12.0, 3.0), (16.5, 4.2), (19.8, 7.4), (21.0, 12.0), (19.8, 16.5), (16.5, 19.8), (12.0, 21.0), (7.5, 20.0)]); }
+        Ic::Upload => { seg((12.0, 3.0), (12.0, 15.0)); line(&[(7.0, 8.0), (12.0, 3.0), (17.0, 8.0)]); line(&[(3.0, 15.0), (3.0, 19.0), (5.0, 21.0), (19.0, 21.0), (21.0, 19.0), (21.0, 15.0)]); }
         Ic::Download => { seg((12.0, 3.0), (12.0, 15.0)); line(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]); line(&[(3.0, 15.0), (3.0, 19.0), (5.0, 21.0), (19.0, 21.0), (21.0, 19.0), (21.0, 15.0)]); }
         Ic::Music => { circle((6.0, 18.0), 3.0); circle((18.0, 16.0), 3.0); line(&[(9.0, 18.0), (9.0, 5.0), (21.0, 3.0), (21.0, 16.0)]); }
         Ic::Film => {
@@ -303,6 +315,9 @@ pub fn paint_xf(p: &Painter, rect: Rect, ic: Ic, color: Color32, xf: Xf) {
 
 /// Square icon button (the drawn icon), filled when active: the same look as `widgets::icon`. The tile fades in
 /// on hover and the button gives a little when pressed.
+/// How much of an icon button its icon fills.
+pub const FILL: f32 = 0.64;
+
 pub fn button(ui: &mut Ui, ic: Ic, size: f32, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -312,7 +327,7 @@ pub fn button(ui: &mut Ui, ic: Ic, size: f32, active: bool) -> Response {
         let k = crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on());
         if fill > 0.01 { ui.painter().rect_filled(Rect::from_center_size(rect.center(), rect.size() * k), soft(size, 26.0), alpha(if active { LIFT } else { RAISED2 }, fill)); }
         let fg = if active || hover { TEXT } else { TEXT3 };
-        paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(size, size) * 0.5 * k), ic, fg);
+        paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(size, size) * FILL * k), ic, fg);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
@@ -323,23 +338,45 @@ pub fn button(ui: &mut Ui, ic: Ic, size: f32, active: bool) -> Response {
 pub fn labeled(ui: &mut Ui, ic: Ic, label: &str, done: Option<&str>) -> Response {
     let text = done.unwrap_or(label);
     let g = crate::widgets::galley(ui, text, t::ui_m(11.0), TEXT, 0.0);
-    let size = vec2(g.size().x + 36.0, 26.0);
+    let size = vec2(g.size().x + 42.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let ctx = ui.ctx().clone();
         let hover = resp.hovered();
         let r = Rect::from_center_size(rect.center(), rect.size() * crate::anim::press(&ctx, resp.id, resp.is_pointer_button_down_on()));
         ui.painter().rect_filled(r, soft(r.height(), 26.0), if hover { LIFT } else { RAISED2 });
-        let ix = r.left() + 15.0;
+        let ix = r.left() + 18.0;
         if done.is_some() {
             let k = crate::anim::pop(&ctx, resp.id.with("done"), true);
-            paint_xf(ui.painter(), Rect::from_center_size(pos2(ix, r.center().y), vec2(13.0, 13.0)), Ic::Check, MINT, Xf { rot: 0.0, sx: k, sy: k });
+            paint_xf(ui.painter(), Rect::from_center_size(pos2(ix, r.center().y), vec2(16.0, 16.0)), Ic::Check, MINT, Xf { rot: 0.0, sx: k, sy: k });
         } else {
             let _ = crate::anim::pop(&ctx, resp.id.with("done"), false);
-            at(ui.painter(), pos2(ix, r.center().y), 13.0, ic, if hover { TEXT } else { TEXT2 });
+            at(ui.painter(), pos2(ix, r.center().y), 16.0, ic, if hover { TEXT } else { TEXT2 });
         }
-        ui.painter().galley_with_override_text_color(pos2(r.left() + 27.0, r.center().y - g.size().y / 2.0), g, if done.is_some() { MINT } else if hover { TEXT } else { TEXT2 });
+        ui.painter().galley_with_override_text_color(pos2(r.left() + 31.0, r.center().y - g.size().y / 2.0), g, if done.is_some() { MINT } else if hover { TEXT } else { TEXT2 });
     }
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp
+}
+
+/// Clickable text with its icon in front.
+pub fn link(ui: &mut Ui, ic: Ic, label: &str, color: Color32) -> Response {
+    let g = crate::widgets::galley(ui, label, t::ui_m(11.0), color, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 24.0), Sense::click());
+    let c = if resp.hovered() { TEXT } else { color };
+    at(ui.painter(), pos2(rect.left() + 8.0, rect.center().y), 16.0, ic, c);
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g, c);
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp
+}
+
+/// A button that opens a list: the choice, then a chevron.
+pub fn dropdown(ui: &mut Ui, label: &str) -> Response {
+    let g = crate::widgets::galley(ui, label, t::ui_m(11.0), TEXT, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 38.0, 28.0), Sense::click());
+    ui.painter().rect_filled(rect, soft(rect.height(), 9.0), if resp.hovered() { mix(LIFT, TEXT, 0.07) } else { LIFT });
+    ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+    at(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), 15.0, Ic::ChevronDown, TEXT2);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
@@ -355,12 +392,12 @@ pub fn glyph(ui: &mut Ui, ic: Ic, size: f32, color: Color32) -> Response {
 pub fn at(p: &Painter, c: Pos2, size: f32, ic: Ic, color: Color32) { paint(p, Rect::from_center_size(c, vec2(size, size)), ic, color); }
 
 #[allow(dead_code)]
-pub const ALL: [Ic; 59] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
+pub const ALL: [Ic; 61] = [Ic::Pen, Ic::Diff, Ic::PullRequest, Ic::Runs, Ic::Library, Ic::Cloud, Ic::Gear, Ic::Refresh, Ic::Help, Ic::Command, Ic::PanelRight,
     Ic::PanelBottom, Ic::Paperclip, Ic::At, Ic::Play, Ic::Stop, Ic::Close, Ic::Popout, Ic::Copy, Ic::Trash, Ic::Plus, Ic::Minus, Ic::Clone, Ic::Terminal,
     Ic::Package, Ic::Folder, Ic::Branch, Ic::Compact, Ic::Search, Ic::ChevronDown, Ic::Check, Ic::Phone, Ic::Home,
     Ic::Sliders, Ic::Globe, Ic::Image, Ic::Mic, Ic::External, Ic::Key, Ic::BookOpen, Ic::Info, Ic::Download, Ic::Music, Ic::Film, Ic::FileText,
     Ic::Pause, Ic::Volume, Ic::VolumeX, Ic::Chart, Ic::Shield, Ic::Bot, Ic::Bulb, Ic::Expand, Ic::ChevronLeft, Ic::ChevronRight, Ic::Plug,
-    Ic::Clock, Ic::Link, Ic::Unlink];
+    Ic::Clock, Ic::Link, Ic::Unlink, Ic::Chat, Ic::Upload];
 
 /// Snapshot helper: every icon on a grid, to check them by eye.
 #[allow(dead_code)]

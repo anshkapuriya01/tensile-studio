@@ -3,16 +3,17 @@
 use crate::state::{Section, State};
 use crate::theme::{self as t, *};
 use crate::widgets as w;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Id, Sense, Ui};
+use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, Id, Sense, Ui};
 use tensile_core::RunKind;
 
-const SECTIONS: [(Section, &str); 7] = [
+const SECTIONS: [(Section, &str); 8] = [
     (Section::Home, "Start here. Type a prompt and press Send: it goes to the agent exactly as you wrote it and opens a chat. Reply in the chat to correct or continue it. Several chats can run at once. The map shows your project: blue files aren't committed yet, and a working agent's logo sits on the file it is using."),
     (Section::Changes, "Every file the agents changed, line by line. Tick files to stage them, write a message, commit, push and pull."),
     (Section::Pulls, "Pull requests on GitHub for this project: open one for your work, read its diff, review it, check it out or merge it."),
     (Section::Runs, "The full record of each agent run: prompt, output, thinking, tool calls, files, tokens, time and cost."),
     (Section::Library, "Skills grouped by job (frontend, backend, security, testing, production checks, bug fixing...), agent tools, models and usage limits."),
     (Section::Connectors, "MCP servers that let agents use GitHub, Notion, Linear, a database or your own program. Add one, run its tools by hand, then ask for it in a chat. Grok Bot is set up here too."),
+    (Section::Video, "A workspace of its own for cutting videos: drop in footage, say what you want, and an agent edits on a timeline you can change by hand."),
     (Section::Settings, "Permissions, magnification, API keys, Browser and Computer control, memory, and where projects are saved."),
 ];
 
@@ -32,7 +33,7 @@ const TERMS: [(&str, &str); 10] = [
 const SHORTCUTS: [(&str, &str); 9] = [
     ("⌘N", "New project"), ("⌘O", "Open a folder"), ("⇧⌘O", "Clone from GitHub"),
     ("⌘K", "Command palette: jump anywhere, search chats, skills and files"), ("↩", "Send a message (⇧↩ for a new line)"), ("⌘T", "New chat"),
-    ("⌘B", "Show or hide files"), ("⌘/", "This guide"), ("⌘1–7", "Home, Changes, Pull requests, Runs, Library, Connectors, Cloud connect"),
+    ("⌘B", "Show or hide files"), ("⌘/", "This guide"), ("⌘1–8", "Home, Changes, Pull requests, Runs, Library, Connectors, Cloud connect, Video Editing"),
 ];
 
 struct Step { title: &'static str, detail: &'static str, done: bool, action: &'static str, go: u8 }
@@ -60,10 +61,10 @@ fn getting_started(ui: &mut Ui, s: &mut State) {
     egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 10.0;
-        ui.horizontal(|ui| {
+        w::bar(ui, 30.0, |ui| {
             w::label(ui, &format!("Getting started, {done} of {}", list.len()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::icon(ui, "✕", 24.0, false).on_hover_text("Hide this checklist").clicked() { ui.data_mut(|d| d.insert_persisted(hidden_id, true)); }
+                if w::icon(ui, "✕", 30.0, false).on_hover_text("Hide this checklist").clicked() { ui.data_mut(|d| d.insert_persisted(hidden_id, true)); }
             });
         });
         let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
@@ -76,22 +77,17 @@ fn getting_started(ui: &mut Ui, s: &mut State) {
             egui::Frame::new().fill(if is_next { LIFT } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(10))
                 .inner_margin(egui::Margin::symmetric(8, if is_next { 8 } else { 4 })).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                w::item(ui, ("guide-step", i), &mut go, 26.0, f32::INFINITY, Some(if is_next { 126.0 } else { 0.0 }), |ui, r| {
                     let fill = if st.done { mix(BASE, MINT, 0.14) } else if is_next { ACCENT } else { RAISED2 };
                     ui.painter().circle_filled(r.center(), 13.0, fill);
                     if st.done { ui.painter().text(r.center(), Align2::CENTER_CENTER, "✓", t::ui_b(12.0), MINT); }
                     else { ui.painter().text(r.center(), Align2::CENTER_CENTER, (i + 1).to_string(), t::mono_m(10.5), if is_next { INK } else { TEXT2 }); }
-                    let tw = ui.available_width() - if is_next { 140.0 } else { 0.0 };
-                    ui.allocate_ui_with_layout(vec2(tw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let title = egui::RichText::new(st.title).font(if is_next { t::ui_b(12.5) } else { t::ui(12.5) }).color(if st.done { TEXT3 } else { TEXT });
-                        ui.add(egui::Label::new(if st.done { title.strikethrough() } else { title }));
-                        if is_next { w::wrap(ui, st.detail, t::ui(11.5), TEXT2); }
-                    });
-                    if is_next { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::primary(ui, st.action, true).clicked() { go = Some(st.go); } }); }
-                });
+                }, |ui, _| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let title = egui::RichText::new(st.title).font(if is_next { t::ui_b(12.5) } else { t::ui(12.5) }).color(if st.done { TEXT3 } else { TEXT });
+                    ui.add(egui::Label::new(if st.done { title.strikethrough() } else { title }));
+                    if is_next { w::wrap(ui, st.detail, t::ui(11.5), TEXT2); }
+                }, |ui, go| { if is_next && w::primary(ui, st.action, true).clicked() { *go = Some(st.go); } });
             });
         }
     });
@@ -134,23 +130,17 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                 for (sec, text) in SECTIONS {
                     let resp = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 14.0;
-                            let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                            ui.painter().rect_filled(r, soft(32.0, 12.0), LIFT);
-                            if let Some(ic) = crate::icons::from_glyph(sec.glyph()) { crate::icons::at(ui.painter(), r.center(), 16.0, ic, TEXT); }
-                            ui.allocate_ui_with_layout(vec2(ui.available_width() - 28.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal(|ui| { w::text(ui, sec.title(), t::ui_b(13.0), TEXT); w::text(ui, sec.shortcut(), t::mono(10.0), TEXT3); });
-                                w::wrap(ui, text, t::ui(12.0), TEXT2);
-                            });
-                            let (ar, _) = ui.allocate_exact_size(vec2(14.0, 32.0), Sense::hover());
-                            ui.painter().text(pos2(ar.center().x, ar.top() + 16.0), Align2::CENTER_CENTER, "›", t::ui(13.0), TEXT3);
-                        });
+                        w::item(ui, ("guide", sec), &mut (), 36.0, f32::INFINITY, Some(18.0), |ui, r| {
+                            ui.painter().rect_filled(r, soft(36.0, 12.0), LIFT);
+                            if let Some(ic) = crate::icons::from_glyph(sec.glyph()) { crate::icons::at(ui.painter(), r.center(), 20.0, ic, TEXT); }
+                        }, |ui, _| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.horizontal(|ui| { w::text(ui, sec.title(), t::ui_b(13.0), TEXT); w::text(ui, sec.shortcut(), t::mono(10.0), TEXT3); });
+                            w::wrap(ui, text, t::ui(12.0), TEXT2);
+                        }, |ui, _| { crate::icons::glyph(ui, crate::icons::Ic::ChevronRight, 18.0, TEXT3); });
                     }).response.interact(Sense::click());
                     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-                    if resp.clicked() && !(sec.needs_project() && s.workspace.is_none()) { s.section = sec; close = true; }
+                    if resp.clicked() && !(sec.needs_project() && s.workspace.is_none()) { if sec == Section::Video { s.open_video(); } else { s.section = sec; } close = true; }
                 }
                 ui.add_space(6.0);
                 w::label(ui, "Words you'll see");
@@ -166,11 +156,11 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                 w::label(ui, "Shortcuts");
                 ui.spacing_mut().item_spacing.y = 6.0;
                 for (k, v) in SHORTCUTS {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let (r, _) = ui.allocate_exact_size(vec2(60.0, 16.0), Sense::hover());
                         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, k, t::mono_m(11.0), TEXT);
-                        w::text(ui, v, t::ui(12.0), TEXT2);
+                        w::wrap(ui, v, t::ui(12.0), TEXT2);
                     });
                 }
             });

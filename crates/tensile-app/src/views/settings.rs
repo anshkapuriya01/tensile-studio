@@ -34,13 +34,13 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         ui.data_mut(|d| d.remove_temp::<String>(Id::new("snapshot-scroll-to")));
     }
     let page = s.settings_page.min(PAGES.len() - 1);
-    views::page_header(ui, "Settings", Some("Saved as you change them."), |_| {});
+    views::page_header(ui, s, "Settings", Some("Saved as you change them."), |_, _| {});
     // A navigation rail on the left (its highlight slides between pages), the page on the right.
     let full = ui.available_rect_before_wrap();
-    let rail_w = 214.0;
+    let rail_w = 224.0;
     let rail = egui::Rect::from_min_size(full.min, vec2(rail_w, full.height()));
     let content = egui::Rect::from_min_max(egui::pos2(full.left() + rail_w, full.top()), full.max);
-    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(14.0, 16.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2((views::EDGE - views::ROW_PAD) as f32, 16.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     if let Some(i) = nav(&mut rui, s, page) { if i != page { s.settings_page = i; } }
     ui.painter().vline(content.left(), content.y_range(), egui::Stroke::new(1.0_f32, HAIRLINE));
     // The new page comes in a few points from the side it lies on (below for later pages, above for earlier ones).
@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     egui::ScrollArea::vertical().id_salt(("settings", page)).auto_shrink([false, false]).show(&mut cui, |ui| {
         // Left-aligned next to the rail (a centred column left a gap that read as a misalignment).
         let avail = ui.available_rect_before_wrap();
-        let col = egui::Rect::from_min_size(avail.min + vec2(32.0, 0.0), vec2((avail.width() - 64.0).clamp(300.0, 780.0), avail.height()));
+        let col = egui::Rect::from_min_size(avail.min + vec2(views::PANE as f32, 0.0), vec2((avail.width() - (views::PANE + views::EDGE) as f32).clamp(300.0, 780.0), avail.height()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(col).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
             ui.set_width(col.width());
             ui.add_space(22.0);
@@ -104,8 +104,8 @@ fn nav(ui: &mut Ui, s: &State, page: usize) -> Option<usize> {
         let (active, hover) = (i == page, resp.hovered());
         if hover && !active { ui.painter().rect_filled(rect, CornerRadius::same(11), RAISED); }
         let fg = if active || hover { TEXT } else { TEXT3 };
-        icons::at(ui.painter(), egui::pos2(rect.left() + 22.0 + 5.0 * (k - 1.0), rect.center().y), 15.0 * k, *ic, fg);
-        w::scaled_text(ui.painter(), egui::pos2(rect.left() + 40.0 + 14.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 1.0 + 0.6 * (k - 1.0));
+        icons::at(ui.painter(), egui::pos2(rect.left() + 19.0 + 6.0 * (k - 1.0), rect.center().y), 18.0 * k, *ic, fg);
+        w::scaled_text(ui.painter(), egui::pos2(rect.left() + 38.0 + 15.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 1.0 + 0.6 * (k - 1.0));
         if hover { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         if resp.clicked() { picked = Some(i); }
     }
@@ -125,22 +125,20 @@ pub(crate) fn row(ui: &mut Ui, label: &str, help: &str, control: impl FnOnce(&mu
     let avail = ui.available_width();
     let lw = (avail * 0.55).max(240.0).min(avail - cw - 16.0);
     let right = egui::Layout::right_to_left(egui::Align::Center);
-    let used = if lw < 190.0 {
-        ui.vertical(|ui| { words(ui); ui.add_space(6.0); ui.horizontal(|ui| ui.with_layout(right, control).response.rect.width()).inner }).inner
+    let mut used = cw;
+    if lw < 190.0 {
+        used = ui.vertical(|ui| { words(ui); ui.add_space(6.0); ui.allocate_ui_with_layout(vec2(avail, 30.0), right, |ui| { control(ui); ui.min_rect().width() }).inner }).inner;
     } else {
-        ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| { ui.set_width(lw); words(ui); });
-            ui.with_layout(right, control).response.rect.width()
-        }).inner
-    };
+        w::item(ui, ("settings", label), &mut used, 0.0, lw, Some(avail - lw - 14.0), |_, _| {}, |ui, _| words(ui), |ui, used| { control(ui); *used = ui.min_rect().width(); });
+    }
     if (used - cw).abs() > 0.5 { ui.data_mut(|d| d.insert_temp(id, used)); ui.ctx().request_repaint(); }
 }
 
 fn stepper(ui: &mut Ui, v: &mut i64, min: i64, max: i64, unit: &str) {
-    if w::icon(ui, "+", 24.0, false).clicked() && *v < max { *v += 1; }
-    let (r, _) = ui.allocate_exact_size(vec2(64.0, 20.0), egui::Sense::hover());
+    if w::icon(ui, "+", 28.0, true).clicked() && *v < max { *v += 1; }
+    let (r, _) = ui.allocate_exact_size(vec2(44.0, 28.0), egui::Sense::hover());
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{v}{unit}"), t::mono_m(12.0), TEXT);
-    if w::icon(ui, "−", 24.0, false).clicked() && *v > min { *v -= 1; }
+    if w::icon(ui, "−", 28.0, true).clicked() && *v > min { *v -= 1; }
 }
 
 fn agents(ui: &mut Ui, s: &mut State) {
@@ -188,13 +186,12 @@ fn appearance(ui: &mut Ui, s: &mut State) {
 fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
     let list: Vec<KeyRowInfo> = if cloud { s.cloud_keys.clone() } else { s.service_keys.clone() };
     if cloud { w::wrap(ui, "Keys are stored in the macOS Keychain, never in files. Cloud models appear in the agent picker once a key is set.", t::ui(11.0), TEXT3); }
-    else if let Some(p) = &s.search_provider { w::text(ui, format!("Web search uses: {p}"), t::ui(11.0), TEXT3); }
+    else if let Some(p) = &s.search_provider { w::wrap(ui, format!("Web search uses: {p}"), t::ui(11.0), TEXT3); }
     for k in list {
         let present = s.key_present.get(&k.account).copied().unwrap_or(false);
-        ui.horizontal(|ui| {
-            let lw = (ui.available_width() * 0.42).clamp(130.0, 230.0);
-            ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(lw);
+        let avail = ui.available_width();
+        let lw = (avail * 0.42).clamp(130.0, 230.0);
+        w::item(ui, ("key", &k.account), s, 0.0, lw, Some(avail - lw - 14.0), |_, _| {}, |ui, _| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.horizontal(|ui| {
                     w::text(ui, &k.name, t::ui_m(12.0), TEXT);
@@ -202,20 +199,18 @@ fn keys(ui: &mut Ui, s: &mut State, cloud: bool) {
                 });
                 let sub = if k.purpose.is_empty() { k.env_key.clone() } else { format!("{}, {}", k.purpose, k.env_key) };
                 w::wrap(ui, sub, t::mono(9.0), TEXT4);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            }, |ui, s| {
                 let val = s.key_input.get(&k.account).map(|v| v.trim().to_string()).unwrap_or_default();
-                if !k.signup.is_empty() && w::icon(ui, "↗", 22.0, false).on_hover_text(format!("Get a key: {}", k.signup)).clicked() { let _ = open::that(&k.signup); }
+                if !k.signup.is_empty() && w::icon(ui, "↗", 30.0, false).on_hover_text(format!("Get a key: {}", k.signup)).clicked() { let _ = open::that(&k.signup); }
                 let mut save = w::quiet_small(ui, if present && val.is_empty() { "Remove" } else { "Save" }, if present && val.is_empty() { EMBER } else { TEXT }, present || !val.is_empty()).clicked();
                 if save && val.is_empty() { s.save_key(&k.account, None); save = false; }
                 let input = s.key_input.entry(k.account.clone()).or_default();
                 let hint = if present { "•••••••• saved in Keychain".to_string() } else if k.hint.is_empty() { format!("Paste {} key", k.name) } else { k.hint.clone() };
-                let fw = (ui.available_width() - 20.0).max(80.0);
+                let fw = (ui.available_width() - 20.0).max(50.0);
                 let r = w::field(ui, input, &hint, t::mono(11.0), true, fw);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (save || enter) && !val.is_empty() { s.save_key(&k.account, Some(val)); }
             });
-        });
     }
 }
 
@@ -236,7 +231,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
     if s.settings.image_generation {
         row(ui, "Image model", "", |ui| {
             let cur = IMAGE_MODELS.iter().find(|m| m.0 == s.settings.image_model).map(|m| m.1).unwrap_or(s.settings.image_model.as_str()).to_string();
-            let r = w::quiet_small(ui, &format!("{cur}  ⇕"), TEXT, true);
+            let r = icons::dropdown(ui, &cur);
             egui::Popup::from_toggle_button_response(&r).id(Id::new("image-model")).width(300.0).frame(views::popup_frame())
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     ui.set_width(290.0);

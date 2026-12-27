@@ -1,0 +1,517 @@
+.task-page:has(.timeline-editor) {
+  padding-top: 0;
+}
+main:has(> .task-page) header > #window-tools:has(.timeline-heading) {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  app-region: drag;
+}
+.timeline-editor {
+  --sheet: var(--chat-tint);
+  --line: light-dark(#d93229, #ff665a);
+  --tint: light-dark(#1f66e0, #4c8dff);
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-heading,
+.timeline-tools,
+.timeline-foot,
+.transport,
+.timeline-foot div,
+.clip-fields h3 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.timeline-heading {
+  padding: 0 4px 0 12px;
+  font-size: 12px;
+  app-region: drag;
+}
+.timeline-heading h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.timeline-heading span,
+.clip-fields h3 span,
+.track-clip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.timeline-heading span {
+  margin: 2px auto 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.timeline-editor button {
+  gap: 5px;
+}
+.timeline-heading button:disabled,
+.timeline-editor button:disabled {
+  opacity: 0.36;
+}
+.timeline-heading .finish-edit {
+  background: var(--ink);
+  border-radius: 24px;
+  color: var(--base);
+  padding: 6px 17px;
+  margin-left: 9px;
+}
+.timeline-work {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+.timeline-blank,
+.empty-tracks {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  color: var(--muted);
+  gap: 12px;
+  padding: 16px;
+}
+.monitor {
+  display: flex;
+  min-height: 0;
+  position: relative;
+  container-type: size;
+  align-items: stretch;
+  overflow: hidden;
+  background: light-dark(#dedee0, #08090a);
+}
+.monitor .composition {
+  pointer-events: none;
+  border-radius: 0;
+}
+.monitor[data-transforming="false"]:has(iframe) {
+  cursor: pointer;
+}
+.monitor,
+.inspector,
+.timeline-panel {
+  border-radius: 13px;
+  corner-shape: superellipse(1.3);
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 var(--hair) var(--stroke);
+}
+.inspector,
+.timeline-panel {
+  background: var(--sheet);
+  overflow: auto;
+  min-height: 0;
+}
+.timeline-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.transform-tool {
+  justify-self: start;
+  background: var(--token);
+  padding: 5px 9px;
+  border-radius: 7px;
+}
+.transform-tool[aria-pressed="true"] {
+  color: var(--tint);
+  background: color-mix(in srgb, var(--tint) 13%, transparent);
+}
+.clip-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.clip-fields h3 {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 13px;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.clip-fields h3 svg {
+  color: var(--accent);
+  flex: none;
+}
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.field-pair button {
+  color: var(--muted);
+  font-size: 11px;
+  justify-content: center;
+}
+.clip-fields label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.clip-fields input {
+  color: var(--ink);
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+  border-radius: 7px;
+  background: var(--token);
+  box-shadow: inset 0 0 0 var(--hair) var(--edge);
+}
+.clip-fields input:focus {
+  outline: 2px solid var(--tint);
+}
+.timeline-tools {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--edge);
+  gap: 1px;
+}
+.transport {
+  margin: auto;
+  gap: 1px;
+}
+.transport span {
+  min-width: 155px;
+  text-align: center;
+}
+.transport small {
+  font-size: inherit;
+  color: var(--muted);
+}
+.timeline-tools button[aria-pressed="true"] {
+  color: var(--tint);
+  background: var(--token);
+}
+.track-scroll {
+  --ruler-height: 31px;
+  position: relative;
+  overflow: auto;
+  scroll-padding-top: var(--ruler-height);
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.tracks {
+  position: relative;
+  min-height: 100%;
+  padding: 0 18px 6px 58px;
+  isolation: isolate;
+  overflow: clip;
+}
+.time-ruler {
+  height: var(--ruler-height);
+  position: sticky;
+  top: 0;
+  cursor: crosshair;
+  z-index: 5;
+  background: var(--sheet);
+  /* Cover both track gutters as lanes scroll behind the ruler. */
+  box-shadow:
+    -58px 0 var(--sheet),
+    18px 0 var(--sheet);
+  touch-action: none;
+}
+.time-ruler span {
+  position: absolute;
+  top: 5px;
+  font-size: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.time-ruler span:after {
+  content: "";
+  position: absolute;
+  height: 6px;
+  width: 1px;
+  background: var(--stroke);
+  left: 0;
+  top: 18px;
+}
+.time-ruler b,
+.play-line {
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  translate: -50% 0;
+  background: var(--line);
+}
+.time-ruler b {
+  width: 11px;
+  height: 13px;
+  bottom: 0;
+  border-radius: 2px;
+  clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+}
+.play-line {
+  z-index: 3;
+  top: calc(var(--ruler-height) - 1px);
+  bottom: 0;
+  width: 1.5px;
+  margin-left: 58px;
+}
+.track-lane {
+  position: relative;
+  height: 46px;
+  background: var(--token);
+  border-top: 1px solid var(--edge);
+}
+.track-lane > span {
+  display: grid;
+  place-items: center;
+  font-weight: 550;
+  font-size: 11px;
+  width: 58px;
+  height: 46px;
+  color: var(--muted);
+  position: sticky;
+  left: 0;
+  margin-left: -58px;
+  background: var(--sheet);
+  z-index: 4;
+}
+.empty-tracks {
+  height: 90px;
+}
+.timeline-editor [data-kind] {
+  --accent: light-dark(#0863be, #7abdff);
+}
+.timeline-editor [data-kind="text"] {
+  --accent: light-dark(#7641bc, #d0a4ff);
+}
+.timeline-editor [data-kind="image"] {
+  --accent: light-dark(#ad5b08, #fbb169);
+}
+.timeline-editor [data-kind="audio"] {
+  --accent: light-dark(#097652, #67dcb2);
+}
+.timeline-editor [data-kind="layer"] {
+  --accent: light-dark(#a13764, #f398bf);
+}
+.timeline-editor .track-clip {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 17%, var(--sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  position: absolute;
+  touch-action: none;
+  overflow: hidden;
+  height: 37px;
+  border-radius: 6px;
+  cursor: grab;
+  padding: 0;
+  gap: 7px;
+  scale: none;
+  transition: none;
+}
+.track-clip svg {
+  margin-left: 12px;
+}
+.track-clip small {
+  margin-left: auto;
+  padding-right: 14px;
+}
+.track-clip :is(video, img) {
+  height: 25px;
+  width: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.timeline-editor .track-clip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 23%, var(--sheet));
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.track-clip:hover {
+  filter: brightness(0.96);
+}
+.track-clip[data-moving="true"] {
+  z-index: 2;
+  cursor: grabbing;
+  opacity: 0.9;
+  pointer-events: none;
+}
+.track-clip i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: grid;
+  place-items: center;
+  width: min(22%, 10px);
+  cursor: ew-resize;
+}
+.track-clip i:last-child {
+  left: auto;
+  right: 0;
+}
+.track-clip:is(:hover, [aria-pressed="true"]) i:before {
+  content: "";
+  background: var(--accent);
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+}
+.timeline-foot {
+  justify-content: space-between;
+  color: var(--muted);
+  padding: 4px 14px 6px;
+  font-size: 11px;
+  min-height: 25px;
+}
+.timeline-foot div {
+  color: var(--ink);
+}
+.timeline-foot button {
+  padding: 2px;
+}
+@media (max-height: 720px) {
+  .clip-fields {
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .clip-fields label {
+    gap: 2px;
+  }
+  .clip-fields h3 {
+    padding-bottom: 7px;
+  }
+  .clip-fields input {
+    padding-block: 3px;
+  }
+  .timeline-tools {
+    padding-block: 3px;
+  }
+}
+.frame-plane {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  touch-action: none;
+  overflow: clip;
+}
+.frame-plane span {
+  position: absolute;
+  inset: auto 10px 10px;
+  padding: 8px;
+  color: white;
+  background: #000a;
+  border-radius: 7px;
+  text-align: center;
+}
+.frame-box {
+  position: absolute;
+  cursor: move;
+  box-shadow:
+    inset 0 0 0 2px #59aaff,
+    inset 0 0 0 3px #0005,
+    0 0 0 100vmax #0003;
+}
+.frame-plane i {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  translate: -50% -50%;
+}
+.frame-plane i:after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: white;
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 1px #378bed,
+    0 1px 4px #0007;
+}
+.align-x,
+.align-y,
+.edit-guides {
+  position: absolute;
+  pointer-events: none;
+}
+.align-x,
+.align-y {
+  background: #ff65cd;
+  box-shadow: 0 0 1px #0007;
+}
+.align-x {
+  width: 1px;
+  height: 100%;
+}
+.align-y {
+  height: 1px;
+  width: 100%;
+}
+.edit-guides {
+  top: 0;
+  bottom: 0;
+  border-inline: 1px dashed var(--tint);
+  z-index: 4;
+}
+.clip-tuning {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--muted);
+}
+.clip-tuning h3 {
+  margin-top: 5px;
+}
+.clip-fields .all-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.all-track input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--tint);
+}
+.clip-tuning button {
+  color: var(--ink);
+  justify-self: stretch;
+  justify-content: center;
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+.clip-tuning small {
+  line-height: 1.4;
+}
+.track-clip svg.waveform {
+  margin: 0;
+  position: absolute;
+  bottom: 1px;
+  left: 6px;
+  width: calc(100% - 12px);
+  height: 12px;
+  opacity: 0.65;
+  pointer-events: none;
+}
+.track-clip:has(.waveform) {
+  padding-bottom: 9px;
+}
+.group-actions {
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  font-size: 12px;
+}
+.group-actions button {
+  justify-content: center;
+}

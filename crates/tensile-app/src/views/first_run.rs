@@ -30,13 +30,10 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
         .frame(egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(18))).show(ctx, |ui| {
         ui.set_width(660.0);
         egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 26, bottom: 14 }).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            w::bar(ui, 50.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 w::logomark(ui, 50.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    w::text(ui, "Set up your agents", t::display(24.0), TEXT);
-                });
+                w::text(ui, "Set up your agents", t::display(24.0), TEXT);
             });
             ui.add_space(10.0);
             w::wrap(ui, "Tensile drives the coding agents and models already on this Mac. Pick what runs your chats and how much it may do on its own. Installs run in the background and show their log; nothing large is downloaded without asking.", t::ui(12.5), TEXT2);
@@ -126,21 +123,19 @@ fn installs(ui: &mut Ui, s: &mut State) {
         let installed = s.tool_installed.get(tool.id).cloned();
         let busy = s.tool_busy.contains(tool.id);
         any = true;
-        ui.horizontal(|ui| {
-            w::agent_glyph(ui, tool.name, 26.0);
-            ui.allocate_ui_with_layout(vec2(ui.available_width() - 130.0, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                w::text(ui, tool.name, t::ui_b(12.5), TEXT);
-                w::clamp(ui, tool.blurb, t::ui(11.0), TEXT3, 1);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match (&installed, busy) {
-                    (_, true) => { w::text(ui, "Installing…", t::mono(9.5), WARM); w::thinking_orb(ui, 20.0, w::OrbState::Working, Some(ACCENT)); }
-                    (Some(Some(_)), _) => { w::chip(ui, "installed", MINT, false); }
-                    (Some(None), _) => { if w::quiet_small(ui, "Install", TEXT, true).on_hover_text(format!("$ {}", tool.install.join(" "))).clicked() { s.install_tool(i); } }
-                    (None, _) => { w::spinner(ui, 10.0); }
-                }
-            });
+        w::item(ui, ("first-run", tool.id), s, 26.0, f32::INFINITY, Some(100.0), |ui, r| {
+            w::agent_glyph(&mut ui.new_child(egui::UiBuilder::new().max_rect(r)), tool.name, 26.0);
+        }, |ui, _| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            w::text(ui, tool.name, t::ui_b(12.5), TEXT);
+            w::clamp(ui, tool.blurb, t::ui(11.0), TEXT3, 1);
+        }, |ui, s| {
+            match (&installed, busy) {
+                (_, true) => { w::text(ui, "Installing…", t::mono(9.5), WARM); w::thinking_orb(ui, 20.0, w::OrbState::Working, Some(ACCENT)); }
+                (Some(Some(_)), _) => { w::chip(ui, "installed", MINT, false); }
+                (Some(None), _) => { if w::quiet_small(ui, "Install", TEXT, true).on_hover_text(format!("$ {}", tool.install.join(" "))).clicked() { s.install_tool(i); } }
+                (None, _) => { w::spinner(ui, 10.0); }
+            }
         });
         if let Some(log) = s.tool_logs.get(tool.id).filter(|l| busy && !l.is_empty()) {
             views::mono_block(ui, Id::new(("fr-log", tool.id)), &log[log.len().saturating_sub(40)..].join("\n"), 90.0);

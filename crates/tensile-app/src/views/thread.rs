@@ -15,7 +15,6 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let last = runs.last().unwrap().clone();
     let title = runs[0].title.clone();
     header(ui, s, th, &title, &runs);
-    w::hairline(ui);
 
     // Everything below the header is laid out in fixed rectangles taken from the panel's rect now, so content that
     // grows wider or taller (a long chip row, a multi-line reply) can never push the reply box sideways or off screen.
@@ -59,7 +58,7 @@ pub fn show(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     let grow_rect = egui::Rect::from_min_size(bottom_rect.min, vec2(bottom_rect.width(), max_bottom.max(bottom_rect.height())));
     let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(grow_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     bottom.set_clip_rect(bottom_rect.intersect(clip));
-    w::centered(&mut bottom, 916.0, 28.0, |ui| {
+    w::centered(&mut bottom, 860.0, 28.0, |ui| {
         ui.add_space(8.0);
         let correcting = s.correction.as_ref().is_some_and(|c| c.thread_id == th.id);
         if correcting {
@@ -139,11 +138,24 @@ fn ruler(ui: &mut Ui, s: &State, thread: &str, runs: &[Run], area: egui::Rect, h
 
 fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]) {
     let last = runs.last().unwrap();
-    egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 22, bottom: 14 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let lw = (ui.available_width() - 300.0).max(220.0);
-            ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(lw);
+    let (big, small) = ui.fonts_mut(|f| (f.row_height(&t::display(19.0)), f.row_height(&t::mono(9.5))));
+    // The last button's icon, not its box, stands on the page's edge.
+    views::header_band(ui, views::EDGE, views::EDGE - 6, big + 6.0 + small, s, |ui, s| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if crate::icons::button(ui, crate::icons::Ic::Runs, 32.0, false).on_hover_text("Run details: tools, requests, tokens, raw output").clicked() {
+                    s.selected_run = Some(last.id.clone());
+                    s.section = Section::Runs;
+                }
+                let compactable = !th.live && runs.iter().rposition(|r| compaction::is_compaction(r) && r.status == RunStatus::Succeeded).map(|i| i + 1 < runs.len()).unwrap_or(true);
+                if ui.add_enabled_ui(compactable, |ui| crate::icons::button(ui, crate::icons::Ic::Compact, 32.0, false)).inner
+                    .on_hover_text("Compact: replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
+                    s.compact_thread(&th.id, None);
+                }
+                views::tasks::fork_button(ui, s, &th.id);
+                home::dev_server_control(ui, s);
+                if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
+                if !th.live && s.parent_of(&th.id).is_some() && w::quiet(ui, "Merge back", TEXT, true).on_hover_text("Send this fork's work to the chat it came from").clicked() { s.merge_back(&th.id); }
+        }, |ui, s| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 w::trunc(ui, title, t::display(19.0), TEXT);
                 // One quiet line: model and context (tokens, cost and the compaction point on hover).
@@ -167,24 +179,6 @@ fn header(ui: &mut Ui, s: &mut State, th: &ThreadInfo, title: &str, runs: &[Run]
                         if w::link(ui, &format!("started after \"{short}\""), t::mono(9.5), TEXT3).on_hover_text(format!("Open \"{name}\"")).clicked() { s.selected_thread = Some(id); }
                     }
                 });
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if crate::icons::button(ui, crate::icons::Ic::Runs, 30.0, false).on_hover_text("Run details: tools, requests, tokens, raw output").clicked() {
-                    s.selected_run = Some(last.id.clone());
-                    s.section = Section::Runs;
-                }
-                let compactable = !th.live && runs.iter().rposition(|r| compaction::is_compaction(r) && r.status == RunStatus::Succeeded).map(|i| i + 1 < runs.len()).unwrap_or(true);
-                if ui.add_enabled_ui(compactable, |ui| crate::icons::button(ui, crate::icons::Ic::Compact, 30.0, false)).inner
-                    .on_hover_text("Compact: replace this chat's history with a summary so later messages use far fewer tokens (or type /compact)").clicked() {
-                    s.compact_thread(&th.id, None);
-                }
-                views::tasks::fork_button(ui, s, &th.id);
-                home::dev_server_control(ui, s);
-                if th.live && w::quiet(ui, "Stop", EMBER, true).clicked() { s.stop_thread(&th.id); }
-                if !th.live && s.parent_of(&th.id).is_some() && w::quiet(ui, "Merge back", TEXT, true).on_hover_text("Send this fork's work to the chat it came from").clicked() { s.merge_back(&th.id); }
-            });
-        });
     });
 }
 
@@ -370,7 +364,7 @@ fn thinking_box(ui: &mut Ui, run: &Run, live: bool) {
                 // The bulb glows in and out while the model thinks.
                 let glow = if live { 0.55 + 0.45 * ((ctx.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5) } else { 1.0 };
                 if live { ctx.request_repaint_after(std::time::Duration::from_millis(33)); }
-                crate::icons::glyph(ui, crate::icons::Ic::Bulb, 13.0, mix(fill, AMBER, glow));
+                crate::icons::glyph(ui, crate::icons::Ic::Bulb, 17.0, mix(fill, AMBER, glow));
                 w::text(ui, if live { "Thinking" } else { "Thought" }, t::ui_m(11.5), AMBER);
                 w::text(ui, format!("{} words", run.thinking.split_whitespace().count()), t::mono(9.0), mix(fill, AMBER, 0.6));
                 if !open {
@@ -432,7 +426,7 @@ pub fn activity(ui: &mut Ui, run: &Run) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let head = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
-            crate::icons::glyph(ui, crate::icons::Ic::Terminal, 13.0, TEXT3);
+            crate::icons::glyph(ui, crate::icons::Ic::Terminal, 16.0, TEXT3);
             w::text(ui, format!("{n} step{}", if n == 1 { "" } else { "s" }), t::ui_m(10.5), TEXT2);
             if shells > 0 { w::text(ui, format!("{shells} command{}", if shells == 1 { "" } else { "s" }), t::mono(9.0), TEXT4); }
             if failed > 0 { w::text(ui, format!("{failed} failed"), t::mono(9.0), EMBER); }
@@ -466,7 +460,7 @@ pub fn activity(ui: &mut Ui, run: &Run) {
                 let cmd = shell_command(&c.input);
                 let r = ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
-                    if c.t_end.is_none() { w::spinner(ui, 10.0); } else if c.is_error { w::text(ui, "✕", t::ui_b(10.0), EMBER); } else { w::text(ui, "✓", t::ui_b(10.0), MINT); }
+                    if c.t_end.is_none() { w::spinner(ui, 10.0); } else if c.is_error { crate::icons::glyph(ui, crate::icons::Ic::Close, 14.0, EMBER); } else { w::text(ui, "✓", t::ui_b(10.0), MINT); }
                     let dur = c.t_end.map(|e| crate::bridge::fmt_ms(Some((e - c.t_start) * 1000.0))).unwrap_or_default();
                     let avail = ui.available_width() - 56.0;
                     match &cmd {
@@ -550,11 +544,11 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
     // Can the working agent read a message right now?
     let tell = th.live && s.can_tell(&th.id, &chosen);
     let mut menu = vec![];
-    let card = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(16))
+    let card = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(18))
         .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(80) }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut text = s.follow_text.remove(&th.id).unwrap_or_default();
-        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 4 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 4 }).show(ui, |ui| {
             let name = s.agent(Some(&chosen)).map(|a| a.short_name()).unwrap_or_else(|| last.agent.short_name());
             let hint = if tell { format!("Tell {name} something while it works  (/ for commands)") } else if th.live { format!("Write {name}'s next message, it goes out when this turn ends") } else { format!("Reply to {name}  (/ for commands)") };
             menu = views::slash::keys(ui, s, &mut text, input_id, Some(&th.id));
@@ -564,10 +558,11 @@ fn follow_up_bar(ui: &mut Ui, s: &mut State, th: &ThreadInfo, last: &Run) {
             if !s.composer_attachments.is_empty() { ui.add_space(4.0); composer::attachment_chips(ui, s); }
             if send { submit(s, th, &mut text, &chosen); }
         });
-        egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 10 }).show(ui, |ui| {
-            ui.horizontal(|ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
+            // As tall as Send, so everything on it shares one centre line.
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if w::icon(ui, "📎", 26.0, false).on_hover_text("Attach files to this reply (or paste or drop them here)").clicked() { s.pick_attachments(); }
+                if w::icon(ui, "📎", 30.0, false).on_hover_text("Attach files to this reply (or paste or drop them here)").clicked() { s.pick_attachments(); }
                 composer::skill_picker(ui, s, Id::new(("reply-skills", &th.id)), &mut text);
                 compact_chip(ui, s, th, last);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -656,7 +651,7 @@ fn correction_panel(ui: &mut Ui, s: &mut State) {
         ui.spacing_mut().item_spacing.y = 10.0;
         ui.horizontal(|ui| {
             w::text(ui, &title, t::ui_b(13.0), TEXT);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::icon(ui, "✕", 24.0, false).clicked() { cancel = true; } });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::icon(ui, "✕", 30.0, false).clicked() { cancel = true; } });
         });
         let col = (ui.available_width() - 12.0) / 2.0;
         ui.horizontal_top(|ui| {

@@ -37,7 +37,10 @@ pub fn label(ui: &mut Ui, s: &str) -> Response { text(ui, s, t::ui_m(11.5), TEXT
 
 pub fn chip(ui: &mut Ui, s: &str, color: Color32, filled: bool) -> Response {
     let fg = if filled { INK } else { color };
-    let g = galley(ui, s, t::ui(10.0), fg, 0.0);
+    let mut j = job(s, t::ui(10.0), fg, 0.0);
+    // Never wider than the column it is in.
+    j.wrap = egui::text::TextWrapping::truncate_at_width((ui.max_rect().width() - 14.0).max(24.0));
+    let g = ui.fonts_mut(|f| f.layout_job(j));
     let size = g.size() + vec2(14.0, 5.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if filled { color } else { mix(BASE, color, 0.13) });
@@ -76,7 +79,7 @@ fn focus_ring(ui: &Ui, resp: &Response, r: Rect) {
 
 /// Secondary button: raised fill, tinted text.
 pub fn quiet(ui: &mut Ui, label: &str, tint: Color32, enabled: bool) -> Response {
-    button_core(ui, label, t::ui_m(12.0), vec2(13.0, 8.0), enabled, |r| {
+    button_core(ui, label, t::ui_m(12.0), vec2(14.0, 9.0), enabled, |r| {
         (if r.hovered() && enabled { mix(LIFT, TEXT, 0.07) } else { LIFT }, if enabled { tint } else { alpha(tint, 0.45) })
     })
 }
@@ -339,6 +342,11 @@ pub fn segment(ui: &mut Ui, options: &[String], selected: &mut usize, badges: &[
 
 /// Single-line field in a well.
 pub fn field(ui: &mut Ui, value: &mut String, hint: &str, font: FontId, password: bool, width: f32) -> Response {
+    // In a row the frame would otherwise stretch to the row's height.
+    if ui.layout().is_horizontal() {
+        let h = ui.fonts_mut(|f| f.row_height(&font)) + 18.0;
+        return ui.allocate_ui_with_layout(vec2(width + 20.0, h), egui::Layout::top_down(egui::Align::Min), |ui| field(ui, value, hint, font, password, width)).inner;
+    }
     egui::Frame::new().fill(BASE).corner_radius(CornerRadius::same(9)).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.add(egui::TextEdit::singleline(value).hint_text(egui::RichText::new(hint).color(TEXT4).font(font.clone())).font(font).text_color(TEXT)
             .frame(false).password(password).desired_width(width))
@@ -474,13 +482,52 @@ pub fn disclosure(ui: &mut Ui, id: egui::Id, title: &str, detail: &str) -> bool 
     let mut open = flag(ui, id);
     let resp = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        text(ui, if open { "⌄" } else { "›" }, t::ui_b(11.0), TEXT2);
+        crate::icons::glyph(ui, if open { crate::icons::Ic::ChevronDown } else { crate::icons::Ic::ChevronRight }, 15.0, TEXT2);
         text(ui, title, t::ui_m(11.0), TEXT2);
         text(ui, detail, t::mono(9.5), TEXT3);
     }).response.interact(Sense::click());
     if resp.clicked() { open = !open; set_flag(ui, id, open); }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     open
+}
+
+/// A row `h` tall. `horizontal` starts at one line of text, so words placed before a taller button end up above its centre.
+pub fn bar<R>(ui: &mut Ui, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // A child of its own: an icon nudged past the edge, so its drawing lines up, must not widen everything below.
+    let (_, r) = ui.allocate_space(vec2(ui.available_width(), h));
+    add(&mut ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center))))
+}
+
+/// A row of a mark, words and controls on one centre line, however many lines the words take. The words wrap in what
+/// the controls leave (`trail_w`, or the width they had last frame), up to `max_words`.
+#[allow(clippy::too_many_arguments)]
+pub fn item<S: ?Sized>(ui: &mut Ui, id: impl std::hash::Hash, s: &mut S, mark: f32, max_words: f32, trail_w: Option<f32>,
+    lead: impl FnOnce(&mut Ui, Rect), words: impl FnOnce(&mut Ui, &mut S), trail: impl FnOnce(&mut Ui, &mut S)) {
+    const GAP: f32 = 14.0;
+    let id = egui::Id::new(("item-row", id));
+    let (words_h, trail_h, last_w): (f32, f32, f32) = ui.data(|d| d.get_temp(id)).unwrap_or((0.0, 0.0, 0.0));
+    let full = ui.available_rect_before_wrap();
+    let x = full.left() + if mark > 0.0 { mark + GAP } else { 0.0 };
+    let tw = trail_w.unwrap_or(last_w);
+    let words_w = (full.right() - x - if tw > 0.0 { tw + GAP } else { 0.0 }).clamp(60.0, max_words.max(60.0));
+    let tall = words_h.max(trail_h).max(mark);
+    let top = full.top() + ((tall - words_h) / 2.0).round();
+    let mut a = ui.new_child(egui::UiBuilder::new().id_salt(id.with("words")).max_rect(Rect::from_min_size(pos2(x, top), vec2(words_w, f32::INFINITY))).layout(egui::Layout::top_down(egui::Align::Min)));
+    a.set_width(words_w);
+    words(&mut a, s);
+    let wh = a.min_rect().height();
+    let h = wh.max(trail_h).max(mark);
+    let row = Rect::from_min_size(full.min, vec2(full.width(), h));
+    if mark > 0.0 { lead(ui, Rect::from_center_size(pos2(row.left() + mark / 2.0, row.center().y), vec2(mark, mark))); }
+    let mut b = ui.new_child(egui::UiBuilder::new().id_salt(id.with("trail")).max_rect(Rect::from_min_max(pos2(x + words_w + GAP, row.top()), row.max)).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    // Measured inside a row of its own: the space given is taller than the controls.
+    let r = b.horizontal_centered(|ui| { trail(ui, s); ui.min_rect() }).inner;
+    let (th, w) = (if r.is_positive() { r.height().min(44.0) } else { 0.0 }, if r.is_positive() { r.width() } else { 0.0 });
+    ui.allocate_rect(row, Sense::hover());
+    if (wh - words_h).abs() > 0.5 || (th - trail_h).abs() > 0.5 || (trail_w.is_none() && (w - last_w).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, (wh, th, w)));
+        ui.ctx().request_discard("row measured");
+    }
 }
 
 /// Makes `rect` drag the window (for the hidden title bar) without allocating layout space.

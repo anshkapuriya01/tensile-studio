@@ -65,14 +65,19 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         publish_gate(ui, s, &g);
         return;
     }
+    let slug = g.github_slug();
+    views::page_header(ui, s, "Pull requests", slug.as_deref(), |ui, s| {
+        if w::primary(ui, "New", s.pr.busy.is_none()).on_hover_text("Open a pull request from your branch").clicked() { s.open_new_pr(); }
+        if let Some(slug) = &slug { if w::icon(ui, "↗", 32.0, false).on_hover_text("Open on GitHub").clicked() { let _ = open::that(format!("https://github.com/{slug}/pulls")); } }
+        if s.pr.loading { w::spinner(ui, 14.0); } else if w::icon(ui, "⟳", 32.0, false).on_hover_text("Refresh").clicked() { s.pr.loaded_key = None; }
+    });
     let avail = ui.available_rect_before_wrap();
     let list_w = 420.0f32.min(avail.width() * 0.45);
     let lr = egui::Rect::from_min_size(avail.min, vec2(list_w, avail.height()));
     let dr = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
-    ui.painter().rect_filled(lr, 0.0, SHELL);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(lr.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
     let mut l = ui.new_child(egui::UiBuilder::new().max_rect(lr));
-    list(&mut l, s, &g);
+    list(&mut l, s);
     let mut d = ui.new_child(egui::UiBuilder::new().max_rect(dr));
     match s.pr.selected.and_then(|n| s.pr.list.iter().find(|p| p.number == n).cloned()) {
         Some(pr) => detail(&mut d, s, &pr),
@@ -118,37 +123,23 @@ fn publish_gate(ui: &mut Ui, s: &mut State, g: &tensile_core::git::GitStatus) {
     }
 }
 
-fn list(ui: &mut Ui, s: &mut State, g: &tensile_core::git::GitStatus) {
-    egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 30, bottom: 12 }).show(ui, |ui| {
+fn list(ui: &mut Ui, s: &mut State) {
+    egui::Frame::new().inner_margin(egui::Margin { left: views::EDGE, right: views::SIDE, top: 16, bottom: 6 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 10.0;
-        ui.horizontal(|ui| {
-            w::text(ui, "Pull requests", t::display(20.0), TEXT);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if s.pr.loading { w::spinner(ui, 14.0); } else if w::icon(ui, "⟳", 26.0, false).on_hover_text("Refresh").clicked() { s.pr.loaded_key = None; }
-            });
-        });
-        if let Some(slug) = g.github_slug() {
-            if w::link(ui, &slug, t::mono(10.0), TEXT3).on_hover_text("Open on GitHub").clicked() { let _ = open::that(format!("https://github.com/{slug}/pulls")); }
-        }
         ui.horizontal(|ui| {
             let names: Vec<String> = PR_FILTERS.iter().map(|x| x.to_string()).collect();
             let mut idx = s.pr.filter;
             if w::segment(ui, &names, &mut idx, &[]) { s.pr.filter = idx; s.pr.list.clear(); }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if w::primary(ui, "+ New", s.pr.busy.is_none()).clicked() { s.open_new_pr(); }
-            });
         });
     });
-    w::hairline(ui);
     egui::ScrollArea::vertical().id_salt("pr-list").auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::EDGE - views::ROW_PAD, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
-            if let Some(e) = &s.pr.error { w::wrap(ui, e, t::ui(12.0), EMBER); }
+            let line = |ui: &mut Ui, text: &str, c| { egui::Frame::new().inner_margin(egui::Margin::symmetric(views::ROW_PAD, 6)).show(ui, |ui| { w::wrap(ui, text, t::ui(12.0), c); }); };
+            if let Some(e) = &s.pr.error { line(ui, e, EMBER); }
             if s.pr.list.is_empty() && !s.pr.loading && s.pr.error.is_none() {
-                ui.add_space(6.0);
-                w::wrap(ui, if s.pr.filter == 0 { "No open pull requests. Work on a branch, then open one with New." } else { "None." }, t::ui(12.0), TEXT3);
+                line(ui, if s.pr.filter == 0 { "No open pull requests. Work on a branch, then open one with New." } else { "None." }, TEXT3);
             }
             let list = s.pr.list.clone();
             for pr in &list { if pr_row(ui, pr, s.pr.selected == Some(pr.number)).clicked() { s.select_pr(pr.number); } }
@@ -159,17 +150,17 @@ fn list(ui: &mut Ui, s: &mut State, g: &tensile_core::git::GitStatus) {
 fn pr_row(ui: &mut Ui, pr: &PullRequest, selected: bool) -> egui::Response {
     let width = ui.available_width();
     let title = ui.fonts_mut(|f| { let mut j = w::job(&pr.title, t::ui_m(13.0), TEXT, 0.0); j.wrap.max_width = width - 70.0; j.wrap.max_rows = 2; f.layout_job(j) });
-    let h = title.size().y + 38.0;
+    let h = title.size().y + 40.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
     let p = ui.painter().clone();
     if selected { p.rect_filled(rect, soft(h, 10.0), RAISED2); } else if resp.hovered() { p.rect_filled(rect, soft(h, 10.0), RAISED); }
-    p.text(pos2(rect.left() + 10.0, rect.top() + 12.0), Align2::LEFT_CENTER, format!("#{}", pr.number), t::mono(10.0), TEXT3);
-    p.galley(pos2(rect.left() + 56.0, rect.top() + 4.0), title, TEXT);
+    p.text(pos2(rect.left() + 10.0, rect.top() + 6.0 + ui.fonts_mut(|f| f.row_height(&t::ui_m(13.0))) / 2.0), Align2::LEFT_CENTER, format!("#{}", pr.number), t::mono(10.0), TEXT3);
+    p.galley(pos2(rect.left() + 56.0, rect.top() + 6.0), title, TEXT);
     let y = rect.bottom() - 14.0;
     let label = state_label(pr);
     let c = state_color(pr);
     let lg = w::galley(ui, &label, t::ui(10.0), c, 0.0);
-    let chip = egui::Rect::from_min_size(pos2(rect.left() + 10.0, y - 8.0), lg.size() + vec2(14.0, 4.0));
+    let chip = egui::Rect::from_min_size(pos2(rect.left() + 10.0, y - lg.size().y / 2.0 - 2.0), lg.size() + vec2(14.0, 4.0));
     p.rect_filled(chip, soft(chip.height(), 26.0), mix(BASE, c, 0.13));
     p.galley(chip.center() - lg.size() / 2.0, lg, c);
     let mut right = rect.right() - 10.0;
@@ -195,7 +186,7 @@ fn detail(ui: &mut Ui, s: &mut State, summary: &PullRequest) {
     let pr = s.pr.full.clone().filter(|f| f.number == summary.number).unwrap_or_else(|| summary.clone());
     let busy = s.pr.busy.clone();
     egui::ScrollArea::vertical().id_salt(("pr-detail", pr.number)).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 30, bottom: 40 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::PANE, right: views::EDGE, top: 16, bottom: 40 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 14.0;
             ui.horizontal_wrapped(|ui| {
@@ -210,7 +201,7 @@ fn detail(ui: &mut Ui, s: &mut State, summary: &PullRequest) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if w::quiet(ui, "Open on GitHub ↗", TEXT, true).clicked() { let _ = open::that(&pr.url); }
+                if w::quiet(ui, "Open on GitHub", TEXT, true).clicked() { let _ = open::that(&pr.url); }
                 if pr.state == "OPEN" {
                     if w::quiet(ui, "Check out", TEXT, busy.is_none()).on_hover_text(format!("Switch this project to {}", pr.head_ref)).clicked() { s.checkout_pr(&pr); }
                     let conflicting = pr.mergeable.as_deref() == Some("CONFLICTING");
@@ -297,7 +288,7 @@ fn files(ui: &mut Ui, s: &mut State, n: i64) {
                     ui.set_width(ui.available_width());
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
                     let p = ui.painter();
-                    p.text(pos2(rect.left() + 14.0, rect.center().y), Align2::CENTER_CENTER, if open { "▾" } else { "▸" }, t::ui(10.0), TEXT3);
+                    crate::icons::at(p, pos2(rect.left() + 14.0, rect.center().y), 16.0, if open { crate::icons::Ic::ChevronDown } else { crate::icons::Ic::ChevronRight }, TEXT3);
                     let pr_ = p.text(pos2(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, format!("−{}", f.deletions()), t::mono(9.5), EMBER);
                     let ar = p.text(pos2(pr_.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, format!("+{}", f.additions()), t::mono(9.5), MINT);
                     let mut x = rect.left() + 26.0;
@@ -374,7 +365,7 @@ pub fn sheets(ctx: &egui::Context, s: &mut State) {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     ui.vertical(|ui| {
                         w::text(ui, "Into (base)", t::ui_m(12.0), TEXT2);
-                        let r = w::quiet_small(ui, &format!("{}  ⇕", s.pr.new_base), TEXT, true);
+                        let r = crate::icons::dropdown(ui, &s.pr.new_base);
                         let mut branches = s.pr.branches.clone();
                         if !branches.contains(&s.pr.new_base) { branches.insert(0, s.pr.new_base.clone()); }
                         egui::Popup::from_toggle_button_response(&r).id(Id::new("pr-base")).width(220.0).frame(views::popup_frame())

@@ -99,7 +99,7 @@ fn items(s: &mut State, with_query: bool) -> Vec<Item> {
         }
         if let (Some(ws), Some((root, files))) = (&s.workspace, &s.all_files) {
             if ws == root {
-                for f in files { out.push(item(f.rsplit('/').next().unwrap_or(f).to_string(), f.clone(), "▢", "File", Act::File(f.clone()))); }
+                for f in files { out.push(item(f.rsplit('/').next().unwrap_or(f).to_string(), f.clone(), "▫", "File", Act::File(f.clone()))); }
             }
         }
     }
@@ -116,6 +116,7 @@ fn run(s: &mut State, act: Act) {
         Act::RunApp => { s.section = Section::Home; s.start_dev_server(); }
         Act::ToggleExplorer => s.show_explorer = !s.show_explorer,
         Act::ToggleTerminal => { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
+        Act::Go(Section::Video) => s.open_video(),
         Act::Go(sec) => { s.section = sec; if sec == Section::Home { s.selected_thread = None; } }
         Act::Library(tab) => { s.section = Section::Library; s.library_tab = tab; }
         Act::Rescan => s.refresh_agents(),
@@ -185,13 +186,13 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
             ui.set_width(620.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 14)).show(ui, |ui| {
-                ui.horizontal(|ui| {
+                w::bar(ui, 24.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    w::text(ui, "⌘", t::ui_b(15.0), ACCENT);
+                    crate::icons::glyph(ui, crate::icons::Ic::Command, 18.0, ACCENT);
                     let before = s.ov.palette_query.clone();
                     let r = ui.add(egui::TextEdit::singleline(&mut s.ov.palette_query).id(Id::new("palette-input")).font(t::ui(16.0)).text_color(TEXT)
                         .hint_text(egui::RichText::new("Type a command, chat, skill, agent or file name").font(t::ui(16.0)).color(TEXT4))
-                        .frame(false).desired_width(530.0));
+                        .frame(false).desired_width(521.0));
                     r.request_focus();
                     if s.ov.palette_query != before { s.ov.palette_index = 0; }
                     w::text(ui, "esc", t::mono(9.0), TEXT4);
@@ -209,7 +210,7 @@ pub fn show(ctx: &egui::Context, s: &mut State) {
                         let p = ui.painter();
                         if sel { p.rect_filled(rect, soft(36.0, 10.0), RAISED2); }
                         match crate::icons::from_glyph(it.glyph) {
-                            Some(ic) => crate::icons::at(p, pos2(rect.left() + 20.0, rect.center().y), 14.0, ic, if sel { ACCENT } else { TEXT3 }),
+                            Some(ic) => crate::icons::at(p, pos2(rect.left() + 20.0, rect.center().y), 18.0, ic, if sel { ACCENT } else { TEXT3 }),
                             None => { p.text(pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, it.glyph, t::ui(12.0), if sel { ACCENT } else { TEXT3 }); }
                         }
                         // Right to left: detail (head-truncated to fit), group tag, then the title in what is left.

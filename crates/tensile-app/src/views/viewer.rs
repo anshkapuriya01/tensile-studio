@@ -114,7 +114,7 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
         let c = thumb.center();
         let grow = crate::anim::spring(&ctx, resp.id.with("disc"), if hover { 1.18 } else { 1.0 }, crate::anim::SMOOTH);
         p.circle_filled(c, 13.0 * grow, Color32::from_black_alpha(170));
-        icons::at(p, c + vec2(1.5, 0.0), 12.0 * grow, Ic::Play, TEXT);
+        icons::at(p, c + vec2(1.5, 0.0), 15.0 * grow, Ic::Play, TEXT);
     }
     if matches!(k, K::Video | K::Audio) {
         if let Some(d) = media::duration(&ctx, path) {
@@ -146,7 +146,7 @@ pub fn card(ui: &mut Ui, path: &Path, removable: bool, small: bool) -> CardActio
             let xresp = ui.interact(xr, resp.id.with("remove"), Sense::click());
             let p = ui.painter();
             p.circle_filled(c, 9.0 * k2, if xresp.hovered() { EMBER } else { Color32::from_black_alpha(200) });
-            icons::at(p, c, 9.0 * k2, Ic::Close, TEXT);
+            icons::at(p, c, 12.0 * k2, Ic::Close, TEXT);
             if xresp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
             if xresp.on_hover_text("Remove").clicked() { action = CardAction::Remove; }
         }
@@ -263,7 +263,7 @@ fn header(ui: &mut Ui, v: &mut Viewer, path: &Path, k: K, close: &mut bool) {
             ui.spacing_mut().item_spacing.x = 10.0;
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
             ui.painter().rect_filled(r, soft(32.0, 26.0), RAISED2);
-            icons::at(ui.painter(), r.center(), 16.0, kind_icon(k), TEXT2);
+            icons::at(ui.painter(), r.center(), 20.0, kind_icon(k), TEXT2);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -277,7 +277,7 @@ fn header(ui: &mut Ui, v: &mut Viewer, path: &Path, k: K, close: &mut bool) {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if icons::button(ui, Ic::Close, 30.0, false).on_hover_text("Close  esc").clicked() { *close = true; }
+                if icons::button(ui, Ic::Close, 32.0, false).on_hover_text("Close  esc").clicked() { *close = true; }
                 if icons::labeled(ui, Ic::External, "Open", None).on_hover_text("Open in its default app").clicked() { let _ = open::that(path); }
                 if icons::labeled(ui, Ic::Folder, "Show in Finder", None).clicked() {
                     let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
@@ -300,9 +300,9 @@ fn footer(ui: &mut Ui, v: &mut Viewer, full: Rect) {
     let label = format!("{} of {}", v.index + 1, total);
     let g = w::galley(&f, &label, t::mono(10.0), TEXT3, 0.0);
     f.add_space(((r.width() - g.size().x - 80.0) / 2.0).max(0.0));
-    if icons::button(&mut f, Ic::ChevronLeft, 28.0, false).on_hover_text("Previous  ←").clicked() { v.go(-1); }
+    if icons::button(&mut f, Ic::ChevronLeft, 32.0, false).on_hover_text("Previous  ←").clicked() { v.go(-1); }
     w::text(&mut f, label, t::mono(10.0), TEXT3);
-    if icons::button(&mut f, Ic::ChevronRight, 28.0, false).on_hover_text("Next  →").clicked() { v.go(1); }
+    if icons::button(&mut f, Ic::ChevronRight, 32.0, false).on_hover_text("Next  →").clicked() { v.go(1); }
 }
 
 fn loading(ui: &mut Ui, what: &str) {
@@ -407,7 +407,7 @@ fn player_body(ui: &mut Ui, v: &mut Viewer, path: &Path, body: Rect, k: K) {
     if sresp.hovered() { c.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     w::text(&mut c, media::fmt_time(dur), t::mono(10.5), TEXT3);
     let muted = player.muted;
-    if icons::button(&mut c, if muted { Ic::VolumeX } else { Ic::Volume }, 28.0, muted).on_hover_text(if muted { "Unmute" } else { "Mute" }).clicked() { player.set_muted(!muted); }
+    if icons::button(&mut c, if muted { Ic::VolumeX } else { Ic::Volume }, 32.0, muted).on_hover_text(if muted { "Unmute" } else { "Mute" }).clicked() { player.set_muted(!muted); }
     if let Some(e) = &player.error {
         let r = Rect::from_min_size(pos2(stage.left() + 14.0, stage.bottom() - 34.0), vec2(stage.width() - 28.0, 24.0));
         ui.painter().rect_filled(r, CornerRadius::same(8), mix(BASE, AMBER, 0.15));

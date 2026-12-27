@@ -1,0 +1,220 @@
+.messages .sent {
+  container-type: inline-size;
+  margin: 14px 0 20px;
+}
+.sent-bubble {
+  width: fit-content;
+  max-width: 86%;
+  margin-left: auto;
+  padding: 11px 16px;
+  border-radius: 19px;
+  corner-shape: superellipse(1.23);
+  background: var(--hover);
+}
+.messages .sent-bubble p {
+  font-size: 14px;
+  margin: 0;
+  color: var(--ink);
+  background: none;
+  padding: 0;
+  width: auto;
+  max-width: none;
+  user-select: text;
+}
+.sent-files {
+  width: calc(100% + 18px);
+  margin: -4px -9px;
+  display: grid;
+  gap: 3px;
+}
+.sent-bubble:has(.sent-files) {
+  width: min(336px, 86%);
+}
+.messages .sent-bubble .sent-files + p {
+  margin-top: 13px;
+}
+.sent-file {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 var(--hair) light-dark(#0000000c, #ffffff0a);
+  border-radius: 13px;
+  min-width: 0;
+  padding: 2px;
+}
+.sent-file:has(.sent-item:hover) {
+  background: var(--token);
+}
+.sent-item {
+  text-align: left;
+  min-width: 0;
+  padding: 5px;
+  gap: 10px;
+  flex: 1;
+}
+.sent-item:hover {
+  background: transparent;
+}
+.sent-item:active:not(:disabled) {
+  scale: 0.99;
+}
+.sent-art {
+  width: 40px;
+  height: 40px;
+  background: var(--token);
+  color: var(--muted);
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+.sent-art :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sent-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.sent-label > span,
+.sent-label b {
+  font-size: 11.5px;
+  font-weight: 450;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.sent-label b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sent-label .has-note {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.sent-save {
+  color: var(--muted);
+  padding: 6px;
+  margin-right: 3px;
+}
+.chat-mention {
+  display: inline-flex;
+  max-width: min(100%, 225px);
+  padding: 1px 6px;
+  gap: 4px;
+  align-items: center;
+  vertical-align: -4px;
+  line-height: 18px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--token);
+  box-shadow: inset 0 0 0 var(--hair) var(--edge);
+  border-radius: 7px;
+}
+::highlight(quote) {
+  color: var(--ink);
+  background: light-dark(#ffcf6b8c, #ffc95252);
+}
+.chat-mention:hover {
+  background: var(--pressed);
+}
+.chat-mention span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-mention svg {
+  color: var(--muted);
+}
+.draft-url,
+.chat-url {
+  text-decoration: underline;
+  text-decoration-color: var(--quiet);
+  text-underline-offset: 3px;
+}
+.chat-url {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.chat-url svg {
+  display: inline;
+  vertical-align: middle;
+  margin-left: 2px;
+}
+.chat-url:hover {
+  text-decoration-color: currentColor;
+}
+.sent-inspector {
+  user-select: text;
+}
+.sent-inspector :is(p, h2) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sent-inspector .pill {
+  width: fit-content;
+}
+.sent-inspector .reference-body > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+@container (width < 385px) {
+  .sent-bubble {
+    max-width: 96%;
+  }
+  .sent-bubble:has(.sent-files) {
+    width: 96%;
+  }
+}
+
+.add-to-chat {
+  position: fixed;
+  z-index: 6;
+  width: 120px;
+  height: 34px;
+  gap: 5px;
+  justify-content: center;
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 540;
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: var(--float);
+}
+.add-to-chat:active:not(:disabled) {
+  scale: none;
+}
+.queued {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.messages .queued .queued-note {
+  margin: 0 6px 0 0;
+}
+.queued button {
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 9px;
+  font: 400 12px var(--ui);
+  color: inherit;
+}
+.queued button:is(:hover, :focus-visible):enabled {
+  background: var(--hover);
+  color: var(--ink);
+}
+.queued button:disabled {
+  opacity: 0.5;
+}

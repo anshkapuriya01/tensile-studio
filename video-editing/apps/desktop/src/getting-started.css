@@ -1,0 +1,247 @@
+/* The guide owns the entire window, including the draggable title bar.
+   WorkspacePage keeps the editor and unsent drafts mounted behind it. */
+main:has(.guide) > :is(header, aside) {
+  display: none;
+}
+main:has(.guide) {
+  padding: 0;
+}
+main > .task-page:has(.guide) {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.guide {
+  --guide-bg: var(--frame);
+  --guide-ink: var(--ink);
+  --secondary: var(--muted);
+  color: var(--guide-ink);
+  background: var(--guide-bg);
+  height: 100%;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.guide::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 54px;
+  app-region: drag;
+}
+.guide button:focus-visible {
+  outline: 2px solid light-dark(#1671ed, #79b8ff);
+  outline-offset: 3px;
+}
+.guide-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.guide-bar {
+  display: flex;
+  padding: 2px 6px 6px 12px;
+  app-region: drag;
+}
+.guide-bar button {
+  color: var(--secondary);
+  font-size: 13px;
+  border-radius: 18px;
+  padding-inline: 12px;
+  gap: 3px;
+}
+.guide-bar button:not(:has(svg)) {
+  margin-left: auto;
+}
+.guide-content {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  padding: 10px 30px 48px;
+}
+.guide-content > div {
+  width: min(100%, 420px);
+  margin: auto;
+}
+.guide-intro {
+  text-align: center;
+}
+.guide-intro .tensile-mark {
+  width: 92px;
+  margin: 0 auto 22px;
+}
+.guide h1 {
+  font-size: clamp(34px, 3.6vw, 44px);
+  font-weight: 650;
+  letter-spacing: -0.044em;
+  line-height: 1.13;
+  text-wrap: balance;
+}
+.guide-intro p,
+.guide-checks > p:first-of-type {
+  color: var(--secondary);
+  font-size: clamp(16px, 1.42vw, 18px);
+  letter-spacing: -0.015em;
+  line-height: 1.48;
+  text-wrap: balance;
+  margin: 14px auto 32px;
+}
+.guide-primary,
+.guide-sample {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-weight: 560;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  border-radius: 14px;
+  corner-shape: superellipse(1.25);
+  padding: 0 20px;
+}
+.guide-intro button {
+  margin: 10px auto 0;
+  width: min(100%, 330px);
+}
+.guide-primary {
+  color: var(--guide-bg);
+  background: var(--guide-ink);
+}
+.guide-primary:hover {
+  opacity: 0.87;
+}
+.guide-sample {
+  background: var(--token);
+}
+.guide-sample:hover {
+  background: var(--pressed);
+}
+.guide-intro small {
+  color: var(--secondary);
+  display: block;
+  margin-top: 15px;
+}
+.guide-intro [role="alert"] {
+  font-size: 14px;
+}
+.guide-checks h1 {
+  font-size: 32px;
+}
+.guide-checks > p:first-of-type {
+  margin: 9px 0 20px;
+  font-size: 15px;
+  text-wrap: pretty;
+}
+.guide-checks p,
+.guide-footer > button:first-child,
+.guide-feedback {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.agent-tabs {
+  display: flex;
+  background: var(--token);
+  padding: 4px;
+  border-radius: 13px;
+  gap: 3px;
+}
+.agent-tabs button {
+  font-weight: 550;
+  flex: 1;
+  justify-content: center;
+}
+.agent-tabs [aria-pressed="true"] {
+  background: var(--pressed);
+  box-shadow: 0 1px 4px #0002;
+}
+.agent-tabs button:last-child svg {
+  color: light-dark(#be542e, #ef966b);
+}
+.guide-checks section {
+  padding-block: 22px;
+  border-bottom: var(--hair) solid var(--edge);
+}
+.guide-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.guide-ready,
+.guide-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 530;
+}
+.guide-ready {
+  color: light-dark(#117045, #68dba2);
+}
+.guide-status {
+  color: light-dark(#9c5906, #ffbc64);
+}
+.guide-link {
+  display: inline-flex;
+  vertical-align: bottom;
+  padding: 0;
+  gap: 3px;
+  color: var(--guide-ink);
+  border-radius: 3px;
+}
+.guide-row > .guide-link:first-child {
+  font-size: 15px;
+  font-weight: 570;
+}
+.guide-link:hover {
+  text-decoration: underline;
+  background: none;
+}
+.terminal-hint {
+  margin-top: 16px;
+}
+.guide-command {
+  width: 100%;
+  gap: 6px;
+  padding: 8px 11px;
+  margin-top: 9px;
+  font-size: 12px;
+  background: var(--token);
+}
+.guide-command code {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.guide-command span {
+  flex-shrink: 0;
+  color: var(--secondary);
+}
+.guide-steps p:last-child,
+.guide-connected {
+  margin-top: 12px;
+  line-height: 1.45;
+}
+.guide-footer {
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.guide-footer .guide-primary {
+  font-size: 14px;
+  height: 39px;
+}
+.guide-feedback {
+  position: absolute;
+  margin: 3px 0 0 6px;
+  font-size: 12px;
+}

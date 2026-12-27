@@ -77,7 +77,7 @@ fn pill(ui: &mut Ui, label: &str, color: egui::Color32) -> egui::Response {
 
 /// "@" button: a popup of skill categories and skills; picking one inserts its token.
 pub fn skill_picker(ui: &mut Ui, s: &State, id: Id, text: &mut String) {
-    let r = w::icon(ui, "@", 28.0, false).on_hover_text("Use a skill or a skill category (@ in the message)");
+    let r = w::icon(ui, "@", 30.0, false).on_hover_text("Use a skill or a skill category (@ in the message)");
     let mut pick: Option<String> = None;
     egui::Popup::from_toggle_button_response(&r).id(id).width(300.0).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -107,21 +107,28 @@ pub fn skill_picker(ui: &mut Ui, s: &State, id: Id, text: &mut String) {
     }
 }
 
+/// A capsule of the message box: an icon and, when there is room, its words.
+fn capsule(ui: &mut Ui, ic: crate::icons::Ic, label: &str, ink: egui::Color32) -> egui::Response {
+    let g = w::galley(ui, label, t::ui(11.0), ink, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(if label.is_empty() { 32.0 } else { g.size().x + 42.0 }, 28.0), Sense::click());
+    ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
+    crate::icons::at(ui.painter(), egui::pos2(rect.left() + if label.is_empty() { 16.0 } else { 18.0 }, rect.center().y), 16.0, ic, ink);
+    ui.painter().galley(egui::pos2(rect.left() + 31.0, rect.center().y - g.size().y / 2.0), g, ink);
+    if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    resp
+}
+
 /// The permission mode as a small capsule; the popup switches it.
 pub fn permission_indicator(ui: &mut Ui, s: &mut State, id: Id, tight: bool) {
     let p = s.settings.permission;
     let color = if p == PermissionMode::FullAuto { AMBER } else if p == PermissionMode::ReadOnly { SKY } else { TEXT2 };
-    let label = if tight { "◉".to_string() } else { format!("◉ {}", p.title()) };
-    let g = w::galley(ui, &label, t::ui(11.0), color, 0.0);
-    let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(18.0, 10.0), Sense::click());
-    ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, color);
+    let resp = capsule(ui, crate::icons::Ic::Shield, if tight { "" } else { p.title() }, color);
     let resp = resp.on_hover_text(format!("{}. {}", p.title(), p.explanation()));
     egui::Popup::from_toggle_button_response(&resp).id(id).width(320.0).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(310.0);
             for m in PermissionMode::ALL {
-                if views::menu_row(ui, if m == PermissionMode::FullAuto { "!" } else { "◉" }, m.title(), m == p).on_hover_text(m.explanation()).clicked() {
+                if views::menu_row(ui, "⛨", m.title(), m == p).on_hover_text(m.explanation()).clicked() {
                     s.settings.permission = m;
                     egui::Popup::close_id(ui.ctx(), id);
                 }
@@ -145,11 +152,11 @@ pub fn project_menu(ui: &mut Ui, s: &mut State, id: Id, tight: bool) {
     let new_project = s.workspace.is_none() || s.composer_new_project;
     let name = if new_project { "New project".to_string() } else { s.workspace.as_ref().and_then(|w| w.file_name()).map(|x| x.to_string_lossy().to_string()).unwrap_or_default() };
     let g = w::galley(ui, if tight { "" } else { &name }, t::ui_m(11.5), TEXT2, 0.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 54.0, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(if tight { 50.0 } else { g.size().x + 62.0 }, 28.0), Sense::click());
     ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
-    crate::icons::at(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), 13.0, if new_project { crate::icons::Ic::Plus } else { crate::icons::Ic::Folder }, TEXT3);
-    ui.painter().galley(egui::pos2(rect.left() + 27.0, rect.center().y - g.size().y / 2.0), g, TEXT2);
-    crate::icons::at(ui.painter(), egui::pos2(rect.right() - 13.0, rect.center().y), 11.0, crate::icons::Ic::ChevronDown, TEXT4);
+    crate::icons::at(ui.painter(), egui::pos2(rect.left() + 18.0, rect.center().y), 16.0, if new_project { crate::icons::Ic::Plus } else { crate::icons::Ic::Folder }, TEXT3);
+    ui.painter().galley(egui::pos2(rect.left() + 31.0, rect.center().y - g.size().y / 2.0), g, TEXT2);
+    crate::icons::at(ui.painter(), egui::pos2(rect.right() - 15.0, rect.center().y), 15.0, crate::icons::Ic::ChevronDown, TEXT3);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let hover = if new_project { format!("A new folder in {} named after the prompt", bridge::tilde(&crate::bridge::SettingsIo::projects_any(&s.settings).to_string_lossy())) }
         else { s.workspace.as_ref().map(|w| bridge::tilde(&w.to_string_lossy())).unwrap_or_default() };
@@ -217,11 +224,11 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
         if !s.composer_attachments.is_empty() {
             egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 8 }).show(ui, |ui| attachment_chips(ui, s));
         }
-        egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 2, bottom: 12 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 12, top: 2, bottom: 12 }).show(ui, |ui| {
             // As tall as Send, so everything on it shares one centre line.
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if w::icon(ui, "📎", 28.0, false).on_hover_text("Attach photos, videos, audio, PDFs, Word, Excel or PowerPoint files (or drop them here)").clicked() { s.pick_attachments(); }
+                if w::icon(ui, "📎", 30.0, false).on_hover_text("Attach photos, videos, audio, PDFs, Word, Excel or PowerPoint files (or drop them here)").clicked() { s.pick_attachments(); }
                 let mut text = std::mem::take(&mut s.composer);
                 skill_picker(ui, s, Id::new("composer-skills"), &mut text);
                 s.composer = text;
@@ -273,15 +280,9 @@ pub fn composer_card(ui: &mut Ui, s: &mut State) {
 
 /// When the new chat starts: now, or by itself once another chat is done. Shown while there is one to wait for.
 fn after_menu(ui: &mut Ui, s: &mut State, tight: bool) {
-    let capsule = |ui: &mut Ui, ic: crate::icons::Ic, label: &str, ink: egui::Color32| {
+    let pill = |ui: &mut Ui, label: &str, ink: egui::Color32| {
         let label: String = if label.chars().count() > 20 { format!("{}…", label.chars().take(19).collect::<String>()) } else { label.into() };
-        let g = w::galley(ui, if tight { "" } else { &label }, t::ui(11.0), ink, 0.0);
-        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + if tight { 26.0 } else { 34.0 }, 26.0), Sense::click());
-        ui.painter().rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() { LIFT } else { RAISED2 });
-        crate::icons::at(ui.painter(), egui::pos2(rect.left() + 13.0, rect.center().y), 12.0, ic, ink);
-        ui.painter().galley(egui::pos2(rect.left() + 23.0, rect.center().y - g.size().y / 2.0), g, ink);
-        if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-        resp
+        capsule(ui, crate::icons::Ic::Clock, if tight { "" } else { &label }, ink)
     };
     let list = s.followable();
     // The chat it was waiting for is gone: say so by going back to "now".
@@ -289,7 +290,7 @@ fn after_menu(ui: &mut Ui, s: &mut State, tight: bool) {
     if list.is_empty() && s.start_after.is_none() { return; }
     let chosen = s.start_after.clone().and_then(|a| Some((s.chat_name(&a)?, a)));
     let id = Id::new("composer-after");
-    let r = match &chosen { Some((name, _)) => capsule(ui, crate::icons::Ic::Clock, &format!("After {name}"), TEXT), None => capsule(ui, crate::icons::Ic::Clock, "Starts now", TEXT2) }
+    let r = match &chosen { Some((name, _)) => pill(ui, &format!("After {name}"), TEXT), None => pill(ui, "Starts now", TEXT2) }
         .on_hover_text(match &chosen { Some((name, _)) => format!("Starts by itself when \"{name}\" is done, with its report as context"), None => "Start now, or by itself when another chat is done".into() });
     egui::Popup::from_toggle_button_response(&r).id(id).width(320.0).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -313,7 +314,7 @@ pub fn suggestion_line(ui: &mut Ui, s: &mut State, sg: &crate::features::Sugg) {
     let overridden = s.actor_id.is_some() && !s.agrees(sg, s.actor_id.as_deref());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        w::text(ui, if sg.is_local { "▭" } else { "›_" }, t::mono_m(10.0), TEXT3).on_hover_text(if sg.is_local { "Runs on this Mac" } else { "Agent CLI or cloud model" });
+        crate::icons::glyph(ui, if sg.is_local { crate::icons::Ic::Package } else { crate::icons::Ic::Terminal }, 16.0, TEXT3).on_hover_text(if sg.is_local { "Runs on this Mac" } else { "Agent CLI or cloud model" });
         let c = agent_color(&a.family);
         let label = if overridden { format!("Suggested: {}", a.short_name()) } else { a.short_name() };
         let g = w::galley(ui, &label, t::ui_m(11.0), c, 0.0);

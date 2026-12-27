@@ -58,14 +58,14 @@ pub fn sidebar_limits(ui: &mut Ui, s: &mut State) {
     let mut clis = installed_clis(s);
     // Before agent discovery finishes, show the CLIs that reported limits.
     if clis.is_empty() { clis = s.quotas.iter().map(|q| (q.id.clone(), q.family.clone())).collect(); }
-    egui::Frame::new().fill(SHELL).inner_margin(egui::Margin { left: 14, right: 12, top: 10, bottom: 12 }).show(ui, |ui| {
+    egui::Frame::new().fill(SHELL).inner_margin(egui::Margin { left: super::SIDE, right: super::SIDE, top: 8, bottom: 12 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 7.0;
-        ui.horizontal(|ui| {
+        w::bar(ui, 28.0, |ui| {
             w::label(ui, "Usage limits");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if s.quotas_loading { w::thinking_orb(ui, 14.0, w::OrbState::Searching, Some(TEXT2)).on_hover_text("Asking the CLIs…"); }
-                else if crate::icons::button(ui, crate::icons::Ic::Refresh, 22.0, false).on_hover_text("Ask the CLIs for their limits now").clicked() { s.refresh_quotas_live(); }
+                else if { ui.add_space(-5.0); crate::icons::button(ui, crate::icons::Ic::Refresh, 28.0, false).on_hover_text("Ask the CLIs for their limits now").clicked() } { s.refresh_quotas_live(); }
                 if let Some(t) = s.quotas_live_at.filter(|_| !s.quotas_loading) {
                     let m = t.elapsed().as_secs() / 60;
                     w::text(ui, if m == 0 { "just now".to_string() } else { format!("{m} min ago") }, t::mono(8.5), TEXT4);

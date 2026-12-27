@@ -1,0 +1,111 @@
+.command-menu {
+  width: min(560px, 85vw);
+  margin: 16vh auto auto;
+  padding: 0;
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: 17px;
+  box-shadow:
+    var(--float),
+    0 22px 80px #0002;
+  overflow: hidden;
+  app-region: no-drag;
+}
+.command-menu::backdrop {
+  background: light-dark(#16162022, #0005);
+}
+.command-menu.switching {
+  width: min(420px, 80vw);
+  margin: auto;
+}
+.command-search,
+.command-hints,
+.command-menu [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.command-search {
+  padding: 0 18px;
+  color: var(--muted);
+  height: 56px;
+  border-bottom: var(--hair) solid var(--edge);
+}
+.command-search input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 4px 0;
+  border-radius: 0;
+  font-size: 17px;
+  line-height: 26px;
+  background: transparent;
+}
+.command-menu kbd {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.command-menu [role="listbox"] {
+  --search-overlap: 0px;
+  max-height: calc(min(52vh, 396px) + var(--search-overlap));
+  overflow-y: auto;
+  outline: none;
+  padding: 6px;
+}
+.command-menu .command-search + [role="listbox"] {
+  --search-overlap: 18px;
+  --results-gap: 6px;
+}
+.command-menu [role="listbox"]:empty {
+  display: none;
+}
+.command-menu [role="option"] {
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.command-menu [aria-selected="true"] {
+  background: var(--pressed);
+}
+.command-menu [role="option"] svg {
+  color: var(--muted);
+  flex: none;
+}
+.command-menu [aria-selected="true"] svg {
+  color: var(--ink);
+}
+.command-menu [role="option"] span,
+.command-menu small {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.command-menu small {
+  margin-left: auto;
+  max-width: 45%;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.command-hints {
+  border-top: var(--hair) solid var(--edge);
+  padding: 0 18px;
+  height: 39px;
+  font-size: 12px;
+  color: var(--muted);
+  gap: 6px;
+}
+.command-hints kbd:not(:first-of-type) {
+  margin-left: 10px;
+}
+.command-search kbd,
+.command-hints kbd {
+  background: var(--token);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.command-menu [role="status"] {
+  padding: 38px 16px;
+  text-align: center;
+  color: var(--muted);
+}

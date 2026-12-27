@@ -193,6 +193,28 @@ impl Driver {
             if s.live_runs() == 0 || Instant::now() > self.since + Duration::from_secs(240) { self.next(1500); }
             return;
         }
+        // `video` opens the Video Editing workspace, `video-js=<name>` runs `<dir>/<name>.js` in its page; both write a picture of the page (and
+        // what the script returned, as .txt). `video-back` goes back and pictures this window.
+        if step == "video" || step.starts_with("video-js=") {
+            if !self.started { self.started = true; s.open_video(); self.since = Instant::now(); }
+            let to = self.dir.join(step.replace('=', "-"));
+            if s.video.is_open() && !self.requested {
+                self.requested = true;
+                let js = step.strip_prefix("video-js=").and_then(|n| std::fs::read_to_string(self.dir.join(format!("{n}.js"))).ok()).unwrap_or_else(|| "await new Promise(r => setTimeout(r, 1200)); return document.title".into());
+                s.video.check(js, to.clone());
+            }
+            let done = to.with_extension("png").is_file();
+            if done || s.video.error.is_some() || self.since.elapsed() > Duration::from_secs(60) {
+                eprintln!("[snapshot] {step}: {} {}", if done { "ok" } else { "FAILED" }, s.video.error.clone().unwrap_or_default());
+                self.next(100);
+            }
+            return;
+        }
+        if step == "video-back" {
+            if !self.started { self.started = true; s.video.check("tensile.back()".into(), self.dir.join("video-back")); self.since = Instant::now() + Duration::from_millis(2500); }
+            if !self.requested && Instant::now() >= self.since { self.requested = true; ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(step.clone()))); }
+            return;
+        }
         // Overlay and preview steps: `palette` (query from TENSILE_SNAPSHOT_PALETTE), `guide`, `firstrun`, `suggest`
         // (types TENSILE_SNAPSHOT_PROMPT into the Home composer and waits for the suggested agent) and
         // `preview:<path relative to the workspace>` (explorer preview, highlighted). Each starts from a clean screen.

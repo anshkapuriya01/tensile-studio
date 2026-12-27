@@ -30,9 +30,9 @@ pub fn status_bar(ui: &mut Ui, s: &mut State) {
         if s.settings.permission == PermissionMode::FullAuto { w::text(ui, "Full auto", t::mono_m(9.5), AMBER).on_hover_text("Agents run commands and edit files without asking. Change it in the composer."); }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if s.workspace.is_some() && icons::button(ui, Ic::PanelRight, 24.0, s.show_explorer).on_hover_text("Files  ⌘B").clicked() { s.show_explorer = !s.show_explorer; }
-            if icons::button(ui, Ic::Terminal, 24.0, s.show_terminal).on_hover_text("Terminal  ⌘J").clicked() { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
-            if icons::button(ui, Ic::Command, 24.0, s.ov.palette).on_hover_text("Command palette  ⌘K").clicked() { crate::views::palette::toggle(s); }
+            if s.workspace.is_some() && icons::button(ui, Ic::PanelRight, 28.0, s.show_explorer).on_hover_text("Files  ⌘B").clicked() { s.show_explorer = !s.show_explorer; }
+            if icons::button(ui, Ic::Terminal, 28.0, s.show_terminal).on_hover_text("Terminal  ⌘J").clicked() { s.show_terminal = !s.show_terminal; s.terminal_focus = s.show_terminal; }
+            if icons::button(ui, Ic::Command, 28.0, s.ov.palette).on_hover_text("Command palette  ⌘K").clicked() { crate::views::palette::toggle(s); }
             tools_button(ui, s);
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 12.0;
@@ -50,11 +50,11 @@ pub fn status_bar(ui: &mut Ui, s: &mut State) {
 /// Icon and text in the bottom bar; clickable.
 fn bar_label(ui: &mut Ui, ic: Ic, text: &str, color: egui::Color32) -> egui::Response {
     let g = w::galley(ui, text, t::mono(9.5), color, 0.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 22.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 26.0), egui::Sense::click());
     let hover = resp.hovered();
     let c = if hover { TEXT } else { color };
-    icons::at(ui.painter(), egui::pos2(rect.left() + 6.0, rect.center().y), 12.0, ic, c);
-    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 18.0, rect.center().y - g.size().y / 2.0), g, c);
+    icons::at(ui.painter(), egui::pos2(rect.left() + 8.0, rect.center().y), 16.0, ic, c);
+    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g, c);
     if hover { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }
@@ -66,13 +66,13 @@ fn tools_button(ui: &mut Ui, s: &mut State) {
     let g = w::galley(ui, "Tools", t::mono(9.5), TEXT2, 0.0);
     let badge = (missing > 0).then(|| w::galley(ui, &missing.to_string(), t::mono_m(8.5), TEXT, 0.0));
     let bw = badge.as_ref().map(|b| b.size().x + 12.0).unwrap_or(0.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 30.0 + bw, 22.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 38.0 + bw, 28.0), egui::Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), Id::new("tools-pop"));
     if active || open || resp.hovered() { ui.painter().rect_filled(rect, CornerRadius::same(6), if active || open { RAISED2 } else { RAISED }); }
-    icons::at(ui.painter(), egui::pos2(rect.left() + 11.0, rect.center().y), 12.0, Ic::Package, TEXT2);
-    ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - g.size().y / 2.0), g.clone(), TEXT2);
+    icons::at(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), 17.0, Ic::Package, TEXT2);
+    ui.painter().galley(egui::pos2(rect.left() + 29.0, rect.center().y - g.size().y / 2.0), g.clone(), TEXT2);
     if let Some(b) = badge {
-        let br = egui::Rect::from_min_size(egui::pos2(rect.left() + 26.0 + g.size().x, rect.center().y - 7.0), vec2(b.size().x + 8.0, 14.0));
+        let br = egui::Rect::from_min_size(egui::pos2(rect.left() + 34.0 + g.size().x, rect.center().y - 7.0), vec2(b.size().x + 8.0, 14.0));
         ui.painter().rect_filled(br, CornerRadius::same(7), LIFT);
         ui.painter().galley(br.center() - b.size() / 2.0, b, TEXT);
     }
@@ -162,7 +162,7 @@ pub fn permission(ctx: &egui::Context, s: &mut State) {
             ui.set_width(520.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
-                icons::glyph(ui, Ic::Shield, 18.0, AMBER);
+                icons::glyph(ui, Ic::Shield, 22.0, AMBER);
                 w::text(ui, format!("{} wants {}", req.agent.clone().unwrap_or_else(|| "An agent".into()), state::ctl_title(req.kind).to_lowercase()), t::ui_b(14.0), TEXT);
                 if more > 0 { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { w::chip(ui, &format!("+{more} waiting"), AMBER, false); }); }
             });

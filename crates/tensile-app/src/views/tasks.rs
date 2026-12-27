@@ -20,7 +20,7 @@ pub fn row(ui: &mut Ui, ic: Ic, tint: Color32, text: &str, status: &str, actions
         ui.allocate_ui_with_layout(vec2(ui.available_width(), if under { 46.0 } else { 30.0 }), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let r = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover()).0;
-            icons::at(ui.painter(), r.center(), 13.0, ic, tint);
+            icons::at(ui.painter(), r.center(), 17.0, ic, tint);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 for (i, a) in actions.iter().enumerate().rev() { if w::link(ui, a, t::ui_m(11.0), TEXT2).clicked() { hit = Some(i); } }
@@ -78,7 +78,7 @@ pub fn waiting_row(ui: &mut Ui, s: &mut State, q: &Waiting, inside: bool) {
 pub fn fork_button(ui: &mut Ui, s: &mut State, chat: &str) {
     let parent = s.parent_of(chat);
     let forks = s.forks_of(chat);
-    let r = icons::button(ui, Ic::Link, 30.0, parent.is_some() || !forks.is_empty()).on_hover_text("Fork this chat, or merge a fork back");
+    let r = icons::button(ui, Ic::Link, 32.0, parent.is_some() || !forks.is_empty()).on_hover_text("Fork this chat, or merge a fork back");
     let id = Id::new(("forks", chat));
     egui::Popup::from_toggle_button_response(&r).id(id).width(320.0).gap(6.0).align(egui::RectAlign::BOTTOM_END).frame(views::popup_frame())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {

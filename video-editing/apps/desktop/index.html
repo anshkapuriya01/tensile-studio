@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tensile Studio</title>
+    <script>
+      const root = document.documentElement
+      const preference = localStorage.theme
+      root.dataset.appearance = ["light", "dark"].includes(preference) ? preference : preference === "system" ? "system" : "dark"
+      root.dataset.theme = root.dataset.appearance === "system"
+        ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+        : preference
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

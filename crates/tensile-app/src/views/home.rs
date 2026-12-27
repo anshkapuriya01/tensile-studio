@@ -56,15 +56,16 @@ fn recents(ui: &mut Ui, s: &mut State, list: &[ThreadInfo]) {
         let (name, when) = (root.title.clone(), format!("{}, {}", s.chat_state(th), bridge::fmt_relative(last.started_at)));
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
         let p = ui.painter();
-        if resp.hovered() || resp.has_focus() { p.rect_filled(rect, CornerRadius::same(8), RAISED); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        // The highlight reaches past the text, so the names stand under the title and over the message box's edge.
+        if resp.hovered() || resp.has_focus() { p.rect_filled(rect.expand2(egui::vec2(super::ROW_PAD as f32, 0.0)), CornerRadius::same(8), RAISED); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         let right = w::galley(ui, &when, t::ui(11.0), if th.pending.is_some() { AMBER } else { TEXT3 }, 0.0);
         let mut job = w::job(&name, t::ui(13.5), TEXT, 0.0);
-        job.wrap.max_width = (rect.width() - right.size().x - 36.0).max(40.0);
+        job.wrap.max_width = (rect.width() - right.size().x - 16.0).max(40.0);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let left = ui.fonts_mut(|f| f.layout_job(job));
-        p.galley(egui::pos2(rect.left() + 10.0, rect.center().y - left.size().y / 2.0), left, TEXT);
-        p.galley(egui::pos2(rect.right() - 10.0 - right.size().x, rect.center().y - right.size().y / 2.0), right, TEXT3);
+        p.galley(egui::pos2(rect.left(), rect.center().y - left.size().y / 2.0), left, TEXT);
+        p.galley(egui::pos2(rect.right() - right.size().x, rect.center().y - right.size().y / 2.0), right, TEXT3);
         if resp.clicked() { s.selected_thread = Some(th.id.clone()); s.correction = None; }
     }
 }
@@ -119,8 +120,8 @@ fn lanes(ui: &mut Ui, s: &mut State, live: &[Run]) {
                 ui.add_space(6.0);
                 w::text(ui, &run.title, t::ui_b(13.0), TEXT);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if w::icon(ui, "■", 26.0, false).on_hover_text("Stop").clicked() { s.cancel_run(&run.id); }
-                    if w::icon(ui, "↗", 26.0, false).on_hover_text("Open thread").clicked() { s.selected_thread = Some(run.thread().to_string()); }
+                    if w::icon(ui, "■", 32.0, false).on_hover_text("Stop").clicked() { s.cancel_run(&run.id); }
+                    if w::icon(ui, "↗", 32.0, false).on_hover_text("Open thread").clicked() { s.selected_thread = Some(run.thread().to_string()); }
                 });
             });
             let tail = lane_tail(run);

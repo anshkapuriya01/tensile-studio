@@ -1,0 +1,221 @@
+.tools .agent-controls .agent-trigger {
+  padding-inline: 6px;
+  gap: 4px;
+  flex: none;
+}
+.tools .agent-trigger[data-control="model"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 187px;
+}
+.agent-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-controls button:disabled {
+  opacity: 0.55;
+}
+.agent-summary {
+  display: none;
+}
+/* Measure the space left by the media, mention and send controls. These
+   change independently of the split width when a turn starts or ends. */
+.mini .tools .agent-controls {
+  container: picker / inline-size;
+  flex: 1;
+}
+@container picker (width < 290px) {
+  .agent-controls .agent-trigger {
+    display: none;
+  }
+  .mini .tools .agent-summary {
+    display: flex;
+    max-width: 100%;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .summary-model {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container picker (width < 200px) {
+  .summary-effort {
+    display: none;
+  }
+}
+@container picker (width < 120px) {
+  .summary-model {
+    display: none;
+  }
+}
+.agent-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  white-space: normal;
+}
+.agent-activity > .pill {
+  margin: 0;
+  min-height: 32px;
+}
+.agent-activity :is(.activity-current, summary),
+.subagents summary,
+.activity-log li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+:is(.agent-activity, .subagents) summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: 10px;
+  padding-inline: 7px;
+  margin-left: -7px;
+  transition: background-color 0.15s;
+}
+:is(.agent-activity, .subagents) summary::-webkit-details-marker {
+  display: none;
+}
+:is(.agent-activity, .subagents) summary:hover {
+  background-color: var(--hover);
+}
+:is(.agent-activity, .subagents) svg {
+  flex: none;
+}
+:is(.agent-activity, .subagents) summary svg:last-child {
+  transition: transform 0.18s var(--ease);
+}
+.agent-activity details[open] summary svg:last-child,
+.subagents[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.agent-activity time {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.activity-title,
+.activity-log li > span {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.activity-title span,
+.activity-log span span {
+  color: var(--muted);
+}
+.activity-log {
+  display: grid;
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  background: var(--token);
+  border-radius: 12px;
+  max-height: min(24vh, 200px);
+  overflow: auto;
+  scrollbar-width: thin;
+  font-size: 12px;
+}
+.activity-log li {
+  min-height: 28px;
+  padding-block: 3px;
+}
+.activity-log li > span {
+  user-select: text;
+}
+.activity-log i {
+  margin-inline: 1px;
+}
+.activity-title {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.agent-plan .plan-index {
+  width: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.activity-log li[data-state="completed"] > span,
+.activity-log li[data-state="pending"] > span {
+  color: var(--muted);
+}
+.agent-plan + .activity-log {
+  border-top: var(--hair) solid var(--edge);
+  padding-top: 5px;
+}
+.subagents {
+  margin: 4px 0;
+  font-size: 12px;
+  white-space: normal;
+  color: var(--muted);
+}
+.subagents summary {
+  width: fit-content;
+  font-weight: 500;
+  min-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.subagents .activity-log {
+  padding: 5px 11px;
+  margin: 4px 0 10px;
+  background: var(--token);
+}
+.subagents li > span:last-child {
+  margin-left: auto;
+  max-width: 45%;
+  text-align: right;
+  color: var(--muted);
+}
+.subagents li[data-state="failed"] :is(svg, span:last-child) {
+  color: light-dark(#ac372b, #ff978a);
+}
+.token-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+  color: var(--muted);
+  font: 450 12px/18px var(--ui);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.gauge svg {
+  flex: none;
+  rotate: -90deg;
+}
+.gauge circle {
+  fill: none;
+  stroke: var(--pressed);
+  stroke-width: 2.5;
+}
+.gauge circle:last-child {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+.gauge[data-level="high"] circle:last-child {
+  stroke: light-dark(#c77700, #ffb454);
+}
+.gauge[data-level="full"] circle:last-child {
+  stroke: light-dark(#cc3a2f, #ff7b6e);
+}
+.messages .gauge small {
+  display: inline;
+  margin: 0;
+  max-width: none;
+  font-size: inherit;
+  color: var(--quiet);
+}

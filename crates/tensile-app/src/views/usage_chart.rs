@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let mut gi = Granularity::ALL.iter().position(|g| *g == s.usage_range).unwrap_or(1);
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
-        crate::icons::glyph(ui, crate::icons::Ic::Chart, 14.0, TEXT2);
+        crate::icons::glyph(ui, crate::icons::Ic::Chart, 18.0, TEXT2);
         w::label(ui, "Activity");
         w::text(ui, s.usage_range.span(), t::mono(9.5), TEXT4);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

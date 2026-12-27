@@ -18,6 +18,7 @@ mod anim;
 mod shapes;
 mod logos;
 mod media;
+mod video;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use state::{Section, State};
@@ -49,7 +50,7 @@ impl App {
 }
 
 pub fn section_named(s: &str) -> Option<Section> {
-    Some(match s.to_lowercase().as_str() { "home" => Section::Home, "changes" => Section::Changes, "pulls" | "prs" => Section::Pulls, "runs" => Section::Runs, "library" => Section::Library, "connectors" => Section::Connectors, "cloud" => Section::Cloud, "settings" => Section::Settings, _ => return None })
+    Some(match s.to_lowercase().as_str() { "home" => Section::Home, "changes" => Section::Changes, "pulls" | "prs" => Section::Pulls, "runs" => Section::Runs, "library" => Section::Library, "connectors" => Section::Connectors, "cloud" => Section::Cloud, "video" => Section::Video, "settings" => Section::Settings, _ => return None })
 }
 
 impl State {
@@ -76,6 +77,7 @@ fn shortcuts(ctx: &egui::Context, s: &mut State) {
     if sc(cmd, Key::Num5) { s.section = Section::Library; }
     if sc(cmd, Key::Num6) { s.section = Section::Connectors; }
     if sc(cmd, Key::Num7) { s.section = Section::Cloud; s.cloud_refresh(); }
+    if sc(cmd, Key::Num8) { s.open_video(); }
     if sc(cmd, Key::Comma) { s.section = Section::Settings; }
     if sc(cmd, Key::T) { s.new_chat(); }
     if sc(cmd_shift, Key::O) { s.show_clone = true; }
@@ -123,7 +125,7 @@ impl eframe::App for App {
         if let Some(d) = &mut self.snap { d.input(raw); }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // TENSILE_FPS=1 prints frames per second and what asked for the repaint (for finding idle redraws).
         if std::env::var_os("TENSILE_FPS").is_some() {
             use std::sync::atomic::{AtomicU64, Ordering};
@@ -139,16 +141,22 @@ impl eframe::App for App {
         let s = &mut self.state;
         if self.minimize_at.is_some_and(|t| std::time::Instant::now() >= t) { self.minimize_at = None; ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
         s.poll(ctx);
+        if s.video.working() && ctx.input(|i| i.viewport().close_requested()) {
+            let quit = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("Work is still running in Video Editing")
+                .set_description("Quitting stops its agents, transcriptions and exports. Your saved cuts are kept.")
+                .set_buttons(rfd::MessageButtons::OkCancelCustom("Stop and quit".into(), "Keep working".into())).show();
+            if quit != rfd::MessageDialogResult::Custom("Stop and quit".into()) { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); }
+        }
         let focused = ctx.input(|i| i.focused);
         s.quotas_on_focus(focused);
         if let Some(d) = &mut self.snap { d.step(ctx, s); }
         shortcuts(ctx, s);
         if s.section != Section::Settings { s.settings_appeared(false); }
 
-        egui::TopBottomPanel::bottom("status").exact_height(30.0).frame(egui::Frame::new().fill(SHELL).inner_margin(egui::Margin::symmetric(10, 0)))
+        egui::TopBottomPanel::bottom("status").exact_height(34.0).frame(egui::Frame::new().fill(SHELL).inner_margin(egui::Margin { left: views::SIDE, right: views::SIDE - 5, top: 0, bottom: 0 }))
             .show_separator_line(false).show(ctx, |ui| {
                 let r = ui.max_rect();
-                ui.painter().hline(r.x_range().expand(14.0), r.top(), egui::Stroke::new(1.0_f32, HAIRLINE));
+                ui.painter().hline(r.x_range().expand(views::SIDE as f32), r.top(), egui::Stroke::new(1.0_f32, HAIRLINE));
                 views::overlays::status_bar(ui, s);
             });
         egui::SidePanel::left("sidebar").default_width(272.0).width_range(220.0..=380.0).resizable(true)
@@ -182,6 +190,7 @@ impl eframe::App for App {
                 Section::Library => views::library::show(ui, s),
                 Section::Connectors => views::connectors::show(ui, s),
                 Section::Cloud => views::cloud::show(ui, s),
+                Section::Video => views::video::show(ui, s),
                 Section::Settings => views::settings::show(ui, s),
             }
         });
@@ -200,6 +209,7 @@ impl eframe::App for App {
         views::update::install_overlay(ctx, s);
         views::viewer::show(ctx, s);
         views::overlays::toasts(ctx, s);
+        video::update(ctx, frame, s);
         if self.snap.is_some() && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("snapshot-icons"))).unwrap_or(false) {
             egui::Area::new(egui::Id::new("icon-sheet")).order(egui::Order::Foreground).fixed_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(RAISED).corner_radius(egui::CornerRadius::same(14)).inner_margin(egui::Margin::same(20)).show(ui, |ui| { ui.set_width(760.0); icons::sheet(ui); });

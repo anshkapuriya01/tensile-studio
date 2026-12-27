@@ -73,19 +73,19 @@ impl TerminalPanel {
                 let active = i == self.active;
                 let p = ui.painter();
                 if active { p.rect_filled(rect, CornerRadius::same(7), RAISED2); } else if resp.hovered() { p.rect_filled(rect, CornerRadius::same(7), RAISED); }
-                icons::at(p, pos2(rect.left() + 14.0, rect.center().y), 13.0, Ic::Terminal, if active { TEXT2 } else { TEXT4 });
+                icons::at(p, pos2(rect.left() + 14.0, rect.center().y), 16.0, Ic::Terminal, if active { TEXT2 } else { TEXT4 });
                 p.galley(pos2(rect.left() + 26.0, rect.center().y - g.size().y / 2.0), g, if active { TEXT } else { TEXT3 });
                 let xr = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(16.0, 16.0));
                 let xh = ui.rect_contains_pointer(xr);
                 if xh { p.rect_filled(xr, CornerRadius::same(4), LIFT); }
-                if active || resp.hovered() { icons::at(p, xr.center(), 10.0, Ic::Close, if xh { TEXT } else { TEXT3 }); }
+                if active || resp.hovered() { icons::at(p, xr.center(), 13.0, Ic::Close, if xh { TEXT } else { TEXT3 }); }
                 if resp.clicked() { if xh { close_tab = Some(i); } else { self.active = i; } }
                 if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
             }
-            if crate::widgets::icon(ui, "+", 24.0, false).on_hover_text("New terminal").clicked() { self.open(ui.ctx(), &start); }
+            if crate::widgets::icon(ui, "+", 28.0, false).on_hover_text("New terminal").clicked() { self.open(ui.ctx(), &start); }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(6.0);
-                if icons::button(ui, Ic::Close, 24.0, false).on_hover_text("Hide terminal  ⌘J").clicked() { close_drawer = true; }
+                if icons::button(ui, Ic::Close, 28.0, false).on_hover_text("Hide terminal  ⌘J").clicked() { close_drawer = true; }
             });
         });
         if let Some(i) = close_tab {

@@ -22,6 +22,7 @@ pub mod thread;
 pub mod update;
 pub mod viewer;
 pub mod usage_chart;
+pub mod video;
 
 use crate::highlight as hl;
 use crate::state::State;
@@ -31,21 +32,45 @@ use eframe::egui::{self, vec2, Color32, CornerRadius, Id, RichText, Sense, Ui};
 use tensile_core::exec::effort;
 use tensile_core::{AgentDescriptor, AgentKind};
 
-/// Section header used by every main view.
-pub fn page_header(ui: &mut Ui, title: &str, subtitle: Option<&str>, trailing: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 34, bottom: 14 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                w::text(ui, title, t::display(32.0), TEXT);
-                if let Some(s) = subtitle { w::text(ui, s, t::ui(12.0), TEXT3); }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| trailing(ui));
-        });
-    });
-    w::hairline(ui);
+/// The left and right edge of every page: titles, lists, cards and the last control of a header all meet it.
+pub const EDGE: i8 = 28;
+/// What a list row's highlight reaches past its text, so the text itself stands on `EDGE`.
+pub const ROW_PAD: i8 = 10;
+/// Left inset of the pane right of a divider.
+pub const PANE: i8 = 24;
+/// The edge of the side panels (sidebar, files) and the bottom bar.
+pub const SIDE: i8 = 18;
+/// Height of the header of every screen and side panel, so their lines meet across the window.
+pub const HEADER_H: f32 = 104.0;
+
+/// The header band: `trailing` on the right edge, `lead` in what is left, both centred on one line; a line below.
+/// `lead_h` is the height of what `lead` draws.
+pub fn header_band(ui: &mut Ui, left: i8, right: i8, lead_h: f32, s: &mut State, trailing: impl FnOnce(&mut Ui, &mut State), lead: impl FnOnce(&mut Ui, &mut State)) {
+    let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
+    ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(band.left(), band.bottom() - 1.0), band.max), 0.0, HAIRLINE);
+    // The top strip drags the window.
+    let body = egui::Rect::from_min_max(egui::pos2(band.left() + left as f32, band.top() + 24.0), egui::pos2(band.right() - right as f32, band.bottom() - 10.0));
+    let mut r = ui.new_child(egui::UiBuilder::new().id_salt("header-trailing").max_rect(body).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    r.spacing_mut().item_spacing.x = 8.0;
+    trailing(&mut r, s);
+    let used = r.min_rect();
+    let end = if used.width() > 1.0 { used.left() - 16.0 } else { body.right() };
+    let top = (body.center().y - lead_h / 2.0).round();
+    let mut l = ui.new_child(egui::UiBuilder::new().id_salt("header-lead").max_rect(egui::Rect::from_min_max(egui::pos2(body.left(), top), egui::pos2(end.max(body.left() + 60.0), band.bottom()))).layout(egui::Layout::top_down(egui::Align::Min)));
+    lead(&mut l, s);
     // The page starts on the line itself, so column dividers meet it.
     ui.add_space(-ui.spacing().item_spacing.y);
+}
+
+/// Section header used by every main view.
+pub fn page_header(ui: &mut Ui, s: &mut State, title: &str, subtitle: Option<&str>, trailing: impl FnOnce(&mut Ui, &mut State)) {
+    let (big, small) = ui.fonts_mut(|f| (f.row_height(&t::display(32.0)), f.row_height(&t::ui(12.0))));
+    let h = big + if subtitle.is_some() { 4.0 + small } else { 0.0 };
+    header_band(ui, EDGE, EDGE, h, s, trailing, |ui, _| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        w::trunc(ui, title, t::display(32.0), TEXT);
+        if let Some(s) = subtitle { w::trunc(ui, s, t::ui(12.0), TEXT3); }
+    });
 }
 
 /// Agent picker (T3 Code style): a capsule that opens a two-pane popup. The left rail lists providers (the agent
@@ -55,21 +80,21 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
     let sel = s.agent(selected).cloned();
     let label = sel.as_ref().map(|a| if a.model == "default" { a.family.clone() } else { a.model.clone() }).unwrap_or_else(|| prompt.to_string());
     let g = w::galley(ui, &label, t::ui_m(11.5), TEXT, 0.0);
-    let glyph_w = if sel.is_some() { 22.0 } else { 0.0 };
+    let glyph_w = if sel.is_some() { 24.0 } else { 0.0 };
     // Leaves room for the effort control beside it.
-    let size = vec2((g.size().x + glyph_w + 32.0).min(280.0).min((ui.available_width() - 48.0).max(110.0)), 26.0);
+    let size = vec2((g.size().x + glyph_w + 38.0).min(280.0).min((ui.available_width() - 48.0).max(110.0)), 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter().with_clip_rect(rect);
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     p.rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() || open { LIFT } else { RAISED2 });
-    let mut x = rect.left() + 8.0;
+    let mut x = rect.left() + 9.0;
     if let Some(a) = &sel {
-        provider_mark(&p, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)), &a.family);
+        provider_mark(&p, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), vec2(18.0, 18.0)), &a.family);
         x += glyph_w;
     }
     let fg = if sel.is_some() { TEXT } else { AMBER };
     p.galley_with_override_text_color(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
-    crate::icons::at(&p, egui::pos2(rect.right() - 13.0, rect.center().y), 12.0, crate::icons::Ic::ChevronDown, TEXT3);
+    crate::icons::at(&p, egui::pos2(rect.right() - 15.0, rect.center().y), 15.0, crate::icons::Ic::ChevronDown, TEXT3);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let resp = resp.on_hover_text(sel.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| prompt.to_string()));
     let mut picked = None;
@@ -89,10 +114,10 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
                 rail = sel.as_ref().map(|a| a.family.clone()).filter(|f| providers.iter().any(|(p, _)| p == f)).or_else(|| providers.first().map(|(f, _)| f.clone()));
             }
             // Search across every provider.
-            egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 8 }).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 9 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    crate::icons::glyph(ui, crate::icons::Ic::Search, 14.0, TEXT4);
+                    crate::icons::glyph(ui, crate::icons::Ic::Search, 18.0, TEXT3);
                     let r = ui.add(egui::TextEdit::singleline(&mut q).hint_text(RichText::new("Search models").color(TEXT4)).font(t::ui(12.5)).frame(false).desired_width(f32::INFINITY));
                     if !r.has_focus() && q.is_empty() { r.request_focus(); }
                 });
@@ -135,8 +160,8 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
                         ui.spacing_mut().item_spacing.y = 1.0;
                         if ql.is_empty() {
                             let fam = rail.clone().unwrap_or_default();
-                            ui.add_space(4.0);
-                            w::text(ui, &fam, t::ui_m(10.5), TEXT3);
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| { ui.add_space(10.0); w::text(ui, &fam, t::ui_m(10.5), TEXT3); });
                             ui.add_space(4.0);
                             for a in s.available_agents().filter(|a| a.family == fam) {
                                 if model_row(ui, a, Some(a.id.as_str()) == selected, false).clicked() { picked = Some(a.clone()); }
@@ -148,7 +173,7 @@ pub fn agent_menu(ui: &mut Ui, s: &State, id: Id, selected: Option<&str>, prompt
                                 if group.is_empty() { continue; }
                                 if any { ui.add_space(10.0); } else { ui.add_space(4.0); }
                                 any = true;
-                                w::text(ui, fam, t::ui_m(10.5), TEXT3);
+                                ui.horizontal(|ui| { ui.add_space(10.0); w::text(ui, fam, t::ui_m(10.5), TEXT3); });
                                 ui.add_space(3.0);
                                 for a in group { if model_row(ui, a, Some(a.id.as_str()) == selected, true).clicked() { picked = Some(a.clone()); } }
                             }
@@ -188,7 +213,7 @@ pub fn effort_menu(ui: &mut Ui, s: &mut State, id: Id, agent: Option<&str>) -> O
     let n = levels.len();
     let g = w::galley(ui, now.map_or("Effort", |i| effort::title(&levels[i].0)), t::ui_m(11.5), TEXT, 0.0);
     let word = ui.available_width() > g.size().x + 50.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(if word { g.size().x + 42.0 } else { 37.0 }, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(if word { g.size().x + 43.0 } else { 37.0 }, 28.0), Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     let p = ui.painter();
     p.rect_filled(rect, soft(rect.height(), 26.0), if resp.hovered() || open { LIFT } else { RAISED2 });
@@ -280,11 +305,11 @@ fn rail_row(ui: &mut Ui, family: &str, count: usize, active: bool, dim: bool) ->
     let p = ui.painter();
     let k = crate::anim::spring(ui.ctx(), resp.id.with("hl"), if active || resp.hovered() { 1.0 } else { 0.0 }, crate::anim::SMOOTH);
     if k > 0.01 { p.rect_filled(rect, CornerRadius::same(8), alpha(if active { LIFT } else { RAISED2 }, k)); }
-    provider_mark(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), vec2(18.0, 18.0)), family);
+    provider_mark(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), vec2(20.0, 20.0)), family);
     let fg = if dim { TEXT4 } else if active { TEXT } else { TEXT2 };
     let name = w::galley(ui, family, if active { t::ui_m(12.0) } else { t::ui(12.0) }, fg, 0.0);
     let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 30.0, rect.bottom()));
-    p.with_clip_rect(clip).galley(egui::pos2(rect.left() + 34.0, rect.center().y - name.size().y / 2.0), name, fg);
+    p.with_clip_rect(clip).galley(egui::pos2(rect.left() + 36.0, rect.center().y - name.size().y / 2.0), name, fg);
     p.text(egui::pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, count.to_string(), t::mono(9.0), TEXT4);
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
@@ -300,7 +325,7 @@ fn model_row(ui: &mut Ui, a: &AgentDescriptor, chosen: bool, show_family: bool) 
     let title = if a.model == "default" { "Default model".to_string() } else { a.model.clone() };
     let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 28.0, rect.bottom()));
     p.with_clip_rect(clip).text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, title, t::mono(11.0), if chosen { TEXT } else { TEXT2 });
-    if chosen { crate::icons::at(p, egui::pos2(rect.right() - 14.0, rect.center().y), 13.0, crate::icons::Ic::Check, TEXT); }
+    if chosen { crate::icons::at(p, egui::pos2(rect.right() - 16.0, rect.center().y), 16.0, crate::icons::Ic::Check, TEXT); }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp.on_hover_text(&a.name)
 }
@@ -308,15 +333,16 @@ fn model_row(ui: &mut Ui, a: &AgentDescriptor, chosen: bool, show_family: bool) 
 /// A row in a popup menu: glyph, title, optional check.
 pub fn menu_row(ui: &mut Ui, glyph: &str, title: &str, checked: bool) -> egui::Response {
     let width = ui.available_width().max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() { p.rect_filled(rect, CornerRadius::same(7), RAISED2); }
     match crate::icons::from_glyph(glyph) {
-        Some(ic) => crate::icons::at(p, egui::pos2(rect.left() + 16.0, rect.center().y), 13.0, ic, TEXT3),
-        None => { p.text(egui::pos2(rect.left() + 16.0, rect.center().y), egui::Align2::CENTER_CENTER, glyph, t::ui(11.0), TEXT3); }
+        Some(ic) => crate::icons::at(p, egui::pos2(rect.left() + 18.0, rect.center().y), 17.0, ic, TEXT2),
+        None => { p.text(egui::pos2(rect.left() + 18.0, rect.center().y), egui::Align2::CENTER_CENTER, glyph, t::ui(13.0), TEXT2); }
     }
-    p.text(egui::pos2(rect.left() + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, title, t::ui(12.0), TEXT);
-    if checked { crate::icons::at(p, egui::pos2(rect.right() - 12.0, rect.center().y), 12.0, crate::icons::Ic::Check, TEXT); }
+    let g = p.layout_job({ let mut j = w::job(title, t::ui(12.0), TEXT, 0.0); j.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 36.0 - if checked { 30.0 } else { 10.0 }); j });
+    p.galley(egui::pos2(rect.left() + 36.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+    if checked { crate::icons::at(p, egui::pos2(rect.right() - 18.0, rect.center().y), 16.0, crate::icons::Ic::Check, TEXT); }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     resp
 }

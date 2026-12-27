@@ -171,10 +171,10 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let ids: Vec<String> = s.settings.connectors.iter().filter(|c| c.enabled && !s.mcp.status.contains_key(&c.id)).map(|c| c.id.clone()).collect();
     for id in ids { s.connector_check(&id); }
     if let Page::One(id) = &s.mcp.page { if !s.settings.connectors.iter().any(|c| c.id == *id) { s.mcp.page = Page::Browse; } }
-    views::page_header(ui, "Connectors", Some("Let agents use other services and programs, through MCP."), |_| {});
+    views::page_header(ui, s, "Connectors", Some("Let agents use other services and programs, through MCP."), |_, _| {});
     let full = ui.available_rect_before_wrap();
-    let rail_w = 236.0;
-    let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(full.min, vec2(rail_w, full.height())).shrink2(vec2(14.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    let rail_w = 248.0;
+    let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(full.min, vec2(rail_w, full.height())).shrink2(vec2((views::EDGE - views::ROW_PAD) as f32, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     list(&mut rail, s);
     let body = Rect::from_min_max(pos2(full.left() + rail_w, full.top()), full.max);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -182,7 +182,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let page = s.mcp.page.clone();
     let salt = match &page { Page::Browse => "browse", Page::Custom => "custom", Page::GrokBot => "grok-bot", Page::One(id) => id }.to_string();
     egui::ScrollArea::vertical().id_salt(("connectors", salt)).auto_shrink([false, false]).show(&mut ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 28, top: 14, bottom: 32 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::PANE - views::ROW_PAD, right: views::EDGE, top: 18, bottom: 32 }).show(ui, |ui| {
             ui.set_width(ui.available_width().min(if matches!(page, Page::Custom | Page::GrokBot) { 620.0 } else { 940.0 }));
             match page { Page::Browse => browse(ui, s), Page::Custom => custom(ui, s), Page::GrokBot => grok_bot(ui, s), Page::One(id) => one(ui, s, &id) }
             w::snapshot_scroll_end(ui);
@@ -195,13 +195,13 @@ fn list(ui: &mut Ui, s: &mut State) {
     for (page, ic, label) in [(Page::Browse, Ic::Search, "Browse"), (Page::Custom, Ic::Plus, "Add your own")] {
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
         row_fill(ui, r, &resp, s.mcp.page == page);
-        icons::at(ui.painter(), pos2(r.left() + 18.0, r.center().y), 14.0, ic, TEXT2);
+        icons::at(ui.painter(), pos2(r.left() + 19.0, r.center().y), 18.0, ic, TEXT2);
         ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, label, t::ui_m(12.0), TEXT);
         if resp.clicked() { s.mcp.page = page; }
     }
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     row_fill(ui, r, &resp, s.mcp.page == Page::GrokBot);
-    views::provider_mark(ui.painter(), Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), vec2(18.0, 18.0)), grok::FAMILY);
+    views::provider_mark(ui.painter(), Rect::from_center_size(pos2(r.left() + 19.0, r.center().y), vec2(20.0, 20.0)), grok::FAMILY);
     ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, grok::FAMILY, t::ui_m(12.0), TEXT);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, grok::FAMILY));
     if resp.clicked() { s.mcp.page = Page::GrokBot; s.mcp.confirm_remove = false; }
@@ -277,7 +277,7 @@ fn browse(ui: &mut Ui, s: &mut State) {
     ui.horizontal(|ui| {
         w::text(ui, "Already on this Mac", t::display(20.0), TEXT);
         if s.mcp.looking { w::spinner(ui, 13.0); }
-        else if icons::button(ui, Ic::Refresh, 24.0, false).on_hover_text("Look again").clicked() { s.mcp.found = None; }
+        else if icons::button(ui, Ic::Refresh, 30.0, false).on_hover_text("Look again").clicked() { s.mcp.found = None; }
     });
     w::wrap(ui, "Set up in another app or in this project's .mcp.json. Adding one copies its settings and keys; a program starts only after you add it.", t::ui(11.5), TEXT3);
     ui.add_space(8.0);
@@ -321,7 +321,7 @@ fn entry(ui: &mut Ui, name: &str, about: &str, more: &str, added: bool) -> egui:
     // The fill reaches past the column, so logos and headings share one left edge.
     row_fill(ui, r.expand2(vec2(10.0, 0.0)), &resp, false);
     let tile = Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(40.0, 40.0));
-    if name == "Files" { ui.painter().rect_filled(tile, 10.0, RAISED2); icons::at(ui.painter(), tile.center(), 20.0, Ic::Folder, TEXT); } else { mark(ui.painter(), tile, name, true); }
+    if name == "Files" { ui.painter().rect_filled(tile, 10.0, RAISED2); icons::at(ui.painter(), tile.center(), 24.0, Ic::Folder, TEXT); } else { mark(ui.painter(), tile, name, true); }
     let x = r.left() + 54.0;
     let room = r.right() - 62.0 - x;
     let q = ui.painter();
@@ -363,7 +363,7 @@ fn custom(ui: &mut Ui, s: &mut State) {
                 w::field(ui, k, if f.kind == 0 { "Authorization" } else { "API_KEY" }, t::mono(11.5), false, 170.0);
                 let rest = ui.available_width() - 56.0;
                 w::field(ui, v, "Value", t::mono(11.5), true, rest);
-                if icons::button(ui, Ic::Close, 26.0, false).on_hover_text("Remove").clicked() { drop = Some(i); }
+                if icons::button(ui, Ic::Close, 30.0, false).on_hover_text("Remove").clicked() { drop = Some(i); }
             });
         }
         if let Some(i) = drop { f.pairs.remove(i); }
@@ -440,7 +440,7 @@ fn grok_bot(ui: &mut Ui, s: &mut State) {
                     (s.mcp.confirm_remove, s.mcp.grok_edit) = (false, false);
                     s.bg.blocking(|| tensile_core::keychain::set(grok::ACCOUNT, None), |s, _| s.agents.retain(|a| a.id != grok::AGENT_ID));
                 }
-            } else if icons::button(ui, Ic::Trash, 26.0, false).on_hover_text("Disconnect").clicked() { s.mcp.confirm_remove = true; }
+            } else if icons::button(ui, Ic::Trash, 32.0, false).on_hover_text("Disconnect").clicked() { s.mcp.confirm_remove = true; }
         });
     });
     w::wrap(ui, "Give Grok Bot work from any chat. It works on its own computer in the cloud and answers here.", t::ui(12.5), TEXT2);
@@ -454,7 +454,7 @@ fn grok_bot(ui: &mut Ui, s: &mut State) {
 fn grok_ready(ui: &mut Ui, s: &mut State, a: &tensile_core::AgentDescriptor) {
     let test = s.all_runs().filter(|r| r.kind == RunKind::Probe && r.agent.id == grok::AGENT_ID).max_by_key(|r| r.started_at).map(|r| (r.id.clone(), r.status, r.error.clone()));
     let testing = test.as_ref().is_some_and(|t| t.1.is_active());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if w::primary(ui, "Start a chat", true).clicked() { s.new_chat(); s.actor_id = Some(a.id.clone()); s.section = Section::Home; }
         match &test {
             Some((id, ..)) if testing => { if w::quiet(ui, "Stop waiting", TEXT, true).clicked() { s.cancel_run(id); } }
@@ -469,10 +469,8 @@ fn grok_ready(ui: &mut Ui, s: &mut State, a: &tensile_core::AgentDescriptor) {
         _ => {}
     }
     if !s.cloud.online() {
-        ui.horizontal(|ui| {
-            w::text(ui, "This Mac is offline in Tensile Cloud, so answers can't arrive.", t::ui(11.5), AMBER);
-            if w::quiet_small(ui, "Open Cloud connect", TEXT, true).clicked() { s.section = Section::Cloud; }
-        });
+        w::wrap(ui, "This Mac is offline in Tensile Cloud, so answers can't arrive.", t::ui(11.5), AMBER);
+        if w::quiet_small(ui, "Open Cloud connect", TEXT, true).clicked() { s.section = Section::Cloud; }
     }
     if s.mcp.grok_edit { w::card(ui, 18, |ui| webhook_form(ui, s, "Save")); }
 }
@@ -487,7 +485,7 @@ fn grok_steps(ui: &mut Ui, s: &mut State) {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
             if i != open { row_fill(ui, r, &resp, false); }
             let c = pos2(r.left() + 20.0, r.center().y);
-            if done[i] { ui.painter().circle_filled(c, 9.0, mix(RAISED, MINT, 0.25)); icons::at(ui.painter(), c, 11.0, Ic::Check, MINT); }
+            if done[i] { ui.painter().circle_filled(c, 9.0, mix(RAISED, MINT, 0.25)); icons::at(ui.painter(), c, 14.0, Ic::Check, MINT); }
             else { ui.painter().circle_filled(c, 9.0, if i == open { WARM } else { LIFT }); }
             ui.painter().text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, title, t::ui_m(13.0), if i == open { TEXT } else { TEXT2 });
             resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, i == open, title));
@@ -502,14 +500,14 @@ fn grok_steps(ui: &mut Ui, s: &mut State) {
                     }
                     0 => {
                         w::wrap(ui, "On the Tensile Cloud page, press Grok Bot next to this Mac and follow it. Skip this if your Bot can already use Tensile.", t::ui(12.0), TEXT2);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if w::primary(ui, "Open Tensile Cloud", true).clicked() { let _ = open::that(tensile_core::cloud::dashboard_url()); }
                             if w::quiet(ui, "It's connected", TEXT, true).clicked() { s.mcp.grok_done[0] = true; s.mcp.grok_open = None; }
                         });
                     }
                     1 => {
                         w::wrap(ui, "Paste a ready-made message into a chat with your Bot. It sets up the routine that Tensile will start.", t::ui(12.0), TEXT2);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if w::primary(ui, "Copy message and open Grok Bot", true).on_hover_text(grok::ROUTINE_REQUEST).clicked() {
                                 ui.ctx().copy_text(grok::ROUTINE_REQUEST.into());
                                 s.toast("Copied. Paste it in a chat with your Bot.", false);
@@ -585,8 +583,8 @@ fn one(ui: &mut Ui, s: &mut State, id: &str) {
             if s.mcp.confirm_remove {
                 if w::quiet_small(ui, "Keep", TEXT, true).clicked() { s.mcp.confirm_remove = false; }
                 if w::quiet_small(ui, "Remove it and its keys", EMBER, true).clicked() { s.mcp.confirm_remove = false; let id = id.to_string(); s.later(move |s| s.connector_remove(&id)); }
-            } else if icons::button(ui, Ic::Trash, 26.0, false).on_hover_text("Remove").clicked() { s.mcp.confirm_remove = true; }
-            if let Some(p) = mcp::preset_of(&c) { if icons::button(ui, Ic::External, 26.0, false).on_hover_text(p.homepage).clicked() { let _ = open::that(p.homepage); } }
+            } else if icons::button(ui, Ic::Trash, 32.0, false).on_hover_text("Remove").clicked() { s.mcp.confirm_remove = true; }
+            if let Some(p) = mcp::preset_of(&c) { if icons::button(ui, Ic::External, 32.0, false).on_hover_text(p.homepage).clicked() { let _ = open::that(p.homepage); } }
         });
     });
     w::trunc(ui, c.target(), t::mono(10.5), TEXT3).on_hover_text(c.target());
@@ -635,7 +633,7 @@ fn sign_in(ui: &mut Ui, s: &mut State, c: &Connector, signing: bool) {
     }
     let (what, page) = match access { Some(Access::Key(what, page)) => (what, Some(page)), _ => ("Access token", None) };
     ui.horizontal(|ui| {
-        let r = w::field(ui, &mut s.mcp.key, what, t::mono(12.0), true, (ui.available_width() - 220.0).clamp(140.0, 380.0));
+        let r = w::field(ui, &mut s.mcp.key, what, t::mono(12.0), true, (ui.available_width() - 220.0).clamp(100.0, 380.0));
         let ok = !s.mcp.key.trim().is_empty();
         if (w::quiet(ui, "Save key", TEXT, ok).clicked() || entered(ui, &r)) && ok {
             let key = std::mem::take(&mut s.mcp.key);

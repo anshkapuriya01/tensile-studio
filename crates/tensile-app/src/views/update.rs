@@ -148,9 +148,9 @@ pub fn sheet(ctx: &egui::Context, s: &mut State) {
             ui.vertical(|ui| {
                 ui.set_width(468.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.horizontal(|ui| {
+                w::bar(ui, 30.0, |ui| {
                     w::label(ui, "Update");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::icon(ui, "✕", 24.0, false).on_hover_text("Close").clicked() { close = true; } });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if w::icon(ui, "✕", 30.0, false).on_hover_text("Close").clicked() { close = true; } });
                 });
                 // The new version; when it becomes ready the number rolls over from this version to the new one.
                 let font = t::display(28.0);

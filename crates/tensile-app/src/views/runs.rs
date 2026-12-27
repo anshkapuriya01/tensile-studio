@@ -15,8 +15,10 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     let total = s.runs.len();
     let tokens: i64 = s.runs.iter().map(|r| r.usage.total()).sum();
     let cost: f64 = s.runs.iter().filter_map(|r| r.cost_usd).sum();
-    views::page_header(ui, "Runs", Some(&format!("{total} run{}, {} tokens, {}", if total == 1 { "" } else { "s" }, bridge::fmt_tokens(tokens), bridge::fmt_cost(Some(cost)))), |ui| {
-        let badges: Vec<Option<String>> = vec![Some(total.to_string()), Some(s.live_runs().to_string()), Some(s.runs.iter().filter(|r| r.status == RunStatus::Failed).count().to_string()), None];
+    let live = s.live_runs();
+    let failed = s.runs.iter().filter(|r| r.status == RunStatus::Failed).count();
+    views::page_header(ui, s, "Runs", Some(&format!("{total} run{}, {} tokens, {}", if total == 1 { "" } else { "s" }, bridge::fmt_tokens(tokens), bridge::fmt_cost(Some(cost)))), |ui, s| {
+        let badges: Vec<Option<String>> = vec![Some(total.to_string()), Some(live.to_string()), Some(failed.to_string()), None];
         w::segment(ui, &FILTERS.iter().map(|x| x.to_string()).collect::<Vec<_>>(), &mut s.runs_filter, &badges);
     });
     let filtered: Vec<usize> = s.runs.iter().enumerate().filter(|(_, r)| match s.runs_filter {
@@ -25,16 +27,16 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     if s.selected_run.as_ref().is_none_or(|id| !s.runs.iter().any(|r| &r.id == id)) { s.selected_run = filtered.first().map(|i| s.runs[*i].id.clone()); }
 
     let avail = ui.available_rect_before_wrap();
-    let list_w = 290.0f32.min(avail.width() * 0.36);
+    let list_w = 300.0f32.min(avail.width() * 0.36);
     let list_rect = egui::Rect::from_min_size(avail.min, vec2(list_w, avail.height()));
     let detail_rect = egui::Rect::from_min_max(pos2(avail.min.x + list_w + 1.0, avail.min.y), avail.max);
     ui.painter().rect_filled(egui::Rect::from_min_size(pos2(list_rect.right(), avail.top()), vec2(1.0, avail.height())), 0.0, HAIRLINE);
 
     let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect.shrink2(vec2(0.0, 1.0))));
     egui::ScrollArea::vertical().id_salt("runs-list").auto_shrink([false, false]).show(&mut list_ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::EDGE - views::ROW_PAD, right: 8, top: 10, bottom: 8 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if filtered.is_empty() { ui.add_space(10.0); w::text(ui, "  No runs here yet.", t::ui(12.0), TEXT3); }
+            if filtered.is_empty() { ui.add_space(10.0); ui.horizontal(|ui| { ui.add_space(views::ROW_PAD as f32); w::text(ui, "No runs here yet.", t::ui(12.0), TEXT3); }); }
             for i in filtered {
                 let Some(r) = s.runs.get(i) else { continue };
                 let sel = s.selected_run.as_deref() == Some(r.id.as_str());
@@ -55,8 +57,8 @@ fn run_row(ui: &mut Ui, r: &Run, sel: bool) -> egui::Response {
     let sc = status(r.status);
     if r.status.is_active() {
         let state = crate::bridge::g("orbs::OrbState::for_run", || w::OrbState::for_run(r)).unwrap_or(w::OrbState::Breathing);
-        w::paint_orb(ui, egui::Rect::from_center_size(pos2(rect.left() + 14.0, rect.top() + 15.0), vec2(18.0, 18.0)), state, Some(agent_color(&r.agent.family)));
-    } else { p.circle_filled(pos2(rect.left() + 14.0, rect.top() + 15.0), 3.5, sc); }
+        w::paint_orb(ui, egui::Rect::from_center_size(pos2(rect.left() + 14.0, rect.top() + 16.0), vec2(18.0, 18.0)), state, Some(agent_color(&r.agent.family)));
+    } else { p.circle_filled(pos2(rect.left() + 14.0, rect.top() + 16.0), 4.0, sc); }
     let x = rect.left() + 26.0;
     let mut j = w::job(&r.title, t::ui_m(12.0), TEXT, 0.0);
     j.wrap.max_width = rect.right() - x - 10.0;
@@ -74,11 +76,8 @@ fn run_row(ui: &mut Ui, r: &Run, sel: bool) -> egui::Response {
 }
 
 fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
-    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 14, bottom: 8 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let lw = (ui.available_width() - 210.0).max(200.0);
-            ui.allocate_ui_with_layout(vec2(lw, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(lw);
+    egui::Frame::new().inner_margin(egui::Margin { left: views::PANE, right: views::EDGE, top: 16, bottom: 8 }).show(ui, |ui| {
+        w::item(ui, ("run-head", &r.id), s, 0.0, f32::INFINITY, None, |_, _| {}, |ui, _| {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 if r.status.is_active() { w::activity_orb(ui, r, 40.0); }
                 w::trunc(ui, &r.title, t::display(19.0), TEXT);
@@ -89,17 +88,15 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
                     w::chip(ui, r.permission.title(), TEXT3, false);
                 });
                 w::text(ui, &r.id, t::mono(9.0), TEXT4);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            }, |ui, s| {
+                if r.kind == RunKind::Task && w::quiet(ui, "Open chat", TEXT, true).clicked() { s.selected_thread = Some(r.thread().to_string()); s.section = Section::Home; }
                 if r.status.is_active() {
                     if w::quiet(ui, "Stop", EMBER, true).clicked() { s.cancel_run(&r.id); }
-                } else if w::icon(ui, "🗑", 28.0, false).on_hover_text("Delete this run").clicked() { s.delete_run(&r.id); }
-                if r.kind == RunKind::Task && w::quiet(ui, "Open chat", TEXT, true).clicked() { s.selected_thread = Some(r.thread().to_string()); s.section = Section::Home; }
-                if w::icon(ui, "⊡", 28.0, false).on_hover_text("Copy the run as JSON").clicked() {
+                } else if w::icon(ui, "🗑", 32.0, false).on_hover_text("Delete this run").clicked() { s.delete_run(&r.id); }
+                if w::icon(ui, "⎘", 32.0, false).on_hover_text("Copy the run as JSON").clicked() {
                     ui.ctx().copy_text(serde_json::to_string_pretty(r).unwrap_or_default());
                 }
             });
-        });
         ui.add_space(10.0);
         let names: Vec<String> = RunTab::ALL.iter().map(|t| t.title().to_string()).collect();
         let badges: Vec<Option<String>> = RunTab::ALL.iter().map(|t| match t {
@@ -123,7 +120,7 @@ fn detail(ui: &mut Ui, s: &mut State, r: &Run) {
         });
     });
     egui::ScrollArea::vertical().id_salt(("run-detail", &r.id, s.run_tab as u8)).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 24 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::PANE, right: views::EDGE, top: 6, bottom: 24 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             let id = Id::new(("rd", &r.id));

@@ -4,6 +4,7 @@ use crate::bridge;
 use crate::state::{self, Cost, LibraryTab, Source, State, TOOLS, TOOL_GROUPS};
 use crate::theme::{self as t, *};
 use crate::views;
+use crate::icons::{self, Ic};
 use crate::widgets as w;
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Id, Sense, Ui};
 use tensile_core::skills::SkillCategory;
@@ -12,7 +13,7 @@ use tensile_core::AgentKind;
 pub fn show(ui: &mut Ui, s: &mut State) {
     let n_agents = s.available_agents().count();
     let sub = format!("{} skills, {} agents and models", s.skills.len(), n_agents);
-    views::page_header(ui, "Library", Some(&sub), |ui| {
+    views::page_header(ui, s, "Library", Some(&sub), |ui, s| {
         let mut idx = LibraryTab::ALL.iter().position(|t| *t == s.library_tab).unwrap_or(0);
         let names: Vec<String> = LibraryTab::ALL.iter().map(|t| t.title().to_string()).collect();
         let badges = vec![Some(s.skills.len().to_string()), None, Some(n_agents.to_string()), None];
@@ -51,7 +52,7 @@ fn skills(ui: &mut Ui, s: &mut State) {
     let mut l = ui.new_child(egui::UiBuilder::new().max_rect(lr.shrink2(vec2(0.0, 1.0))));
     l.set_clip_rect(lr.shrink2(vec2(0.0, 1.0)).intersect(ui.clip_rect()));
     egui::ScrollArea::vertical().id_salt("skills").auto_shrink([false, false]).show(&mut l, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 14, top: 12, bottom: 20 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::EDGE, right: views::SIDE, top: 16, bottom: 20 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -63,15 +64,15 @@ fn skills(ui: &mut Ui, s: &mut State) {
                 }
             });
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                if w::link(ui, "⟳ Reload skills", t::ui(10.5), TEXT3).clicked() { s.reload_skills(); }
-                if w::link(ui, "+ Add skill…", t::ui(10.5), WARM).on_hover_text("Pick a folder with a SKILL.md in it (or drag one, or a .zip, onto this screen)").clicked() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(14.0, 6.0);
+                if icons::link(ui, Ic::Refresh, "Reload skills", TEXT3).clicked() { s.reload_skills(); }
+                if icons::link(ui, Ic::Plus, "Add skill…", WARM).on_hover_text("Pick a folder with a SKILL.md in it (or drag one, or a .zip, onto this screen)").clicked() {
                     if let Some(dir) = rfd::FileDialog::new().set_title("Choose a skill's folder (containing SKILL.md)").pick_folder() {
                         s.install_skill_paths(vec![dir]);
                     }
                 }
-                if w::link(ui, "↗ Open skills folder", t::ui(10.5), TEXT3).on_hover_text(bridge::tilde(&bridge::skills_dir().to_string_lossy())).clicked() { let _ = open::that(bridge::skills_dir()); }
+                if icons::link(ui, Ic::Folder, "Open skills folder", TEXT3).on_hover_text(bridge::tilde(&bridge::skills_dir().to_string_lossy())).clicked() { let _ = open::that(bridge::skills_dir()); }
             });
             ui.add_space(10.0);
             let mut cats: Vec<SkillCategory> = SkillCategory::ALL.into_iter().filter(|c| s.skill_filter.is_none_or(|f| f == *c)).collect();
@@ -90,11 +91,11 @@ fn skills(ui: &mut Ui, s: &mut State) {
                     // The switch shows on the row in use and wherever a skill is off.
                     let row_id = Id::new(("skill-row", &id));
                     let near = ui.data(|d| d.get_temp::<bool>(row_id)).unwrap_or(false);
-                    let resp = egui::Frame::new().fill(if sel { RAISED2 } else if near { BASE } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
+                    let resp = egui::Frame::new().fill(if sel { RAISED2 } else if near { BASE } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(10))
+                        // The fill reaches past the column, so names and headings share one left edge.
+                        .outer_margin(egui::Margin::symmetric(-views::ROW_PAD, 0)).inner_margin(egui::Margin::symmetric(views::ROW_PAD, 9)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let avail = ui.available_width() - 44.0;
-                            ui.allocate_ui_with_layout(vec2(avail, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        w::item(ui, ("skill", &id), s, 0.0, f32::INFINITY, Some(30.0), |_, _| {}, |ui, _| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
                                 ui.horizontal(|ui| {
                                     w::text(ui, &k.name, t::ui_m(12.5), if enabled { TEXT } else { TEXT4 });
@@ -102,12 +103,10 @@ fn skills(ui: &mut Ui, s: &mut State) {
                                     if k.origin.raw() != "core" { w::chip(ui, k.origin.raw(), TEXT3, false); }
                                 });
                                 w::clamp(ui, &k.description, t::ui(11.0), if enabled { TEXT3 } else { TEXT4 }, 2);
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            }, |ui, s| {
                                 let mut on = enabled;
                                 if (near || sel || !enabled) && w::switch(ui, &mut on).on_hover_text(if enabled { "Enabled: agents may load it" } else { "Disabled" }).changed() { s.toggle_skill(&k); }
                             });
-                        });
                     }).response.interact(Sense::click());
                     ui.data_mut(|d| d.insert_temp(row_id, resp.contains_pointer()));
                     if resp.clicked() { s.selected_skill = Some(id.clone()); s.load_skill_body(&k); }
@@ -117,7 +116,7 @@ fn skills(ui: &mut Ui, s: &mut State) {
     });
     let mut d = ui.new_child(egui::UiBuilder::new().max_rect(dr.shrink2(vec2(0.0, 1.0))));
     egui::ScrollArea::vertical().id_salt("skill-body").auto_shrink([false, false]).show(&mut d, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 20 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: views::PANE, right: views::EDGE, top: 16, bottom: 20 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let Some(k) = s.selected_skill.clone().and_then(|id| s.skills.iter().find(|k| k.id() == id).cloned()) else {
                 ui.add_space(20.0);
@@ -199,10 +198,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
                     let busy = s.tool_busy.contains(tool.id);
                     egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            w::agent_glyph(ui, tool.name, 30.0);
-                            let avail = ui.available_width() - 140.0;
-                            ui.allocate_ui_with_layout(vec2(avail, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        w::item(ui, ("tool", tool.id), s, 36.0, f32::INFINITY, Some(150.0), |ui, r| views::provider_mark(ui.painter(), r, tool.name), |ui, s| {
                                 ui.spacing_mut().item_spacing.y = 3.0;
                                 ui.horizontal_wrapped(|ui| {
                                     w::text(ui, tool.name, t::ui_m(13.0), TEXT);
@@ -225,8 +221,7 @@ fn tools(ui: &mut Ui, s: &mut State) {
                                 w::wrap(ui, tool.blurb, t::ui(11.5), TEXT3);
                                 w::wrap(ui, tool.price, t::ui(11.0), cost_color(tool.cost));
                                 w::text(ui, format!("$ {}", state::install_line(tool)), t::mono(9.5), TEXT4);
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            }, |ui, s| {
                                 let outdated = matches!(installed, Some(Some(_))) && s.cli_versions.get(tool.id).is_some_and(|v| v.update_available());
                                 if busy { w::text(ui, "Working…", t::mono(10.0), WARM); w::thinking_orb(ui, 22.0, w::OrbState::Working, Some(ACCENT)); }
                                 else if matches!(installed, Some(None)) { if w::primary(ui, "Install", true).clicked() { s.install_tool(i); } }
@@ -234,9 +229,8 @@ fn tools(ui: &mut Ui, s: &mut State) {
                                 else if let (Some(Some(_)), Some(cmd)) = (&installed, tool.sign_in) {
                                     if w::quiet_small(ui, "Sign in", TEXT, true).on_hover_text(format!("Runs `{cmd}` in Terminal")).clicked() { open_in_terminal(cmd); }
                                 }
-                                if w::icon(ui, "↗", 26.0, false).on_hover_text(tool.homepage).clicked() { let _ = open::that(tool.homepage); }
+                                if w::icon(ui, "↗", 32.0, false).on_hover_text(tool.homepage).clicked() { let _ = open::that(tool.homepage); }
                             });
-                        });
                         if let Some(log) = s.tool_logs.get(tool.id).filter(|l| !l.is_empty()) {
                             let id = Id::new(("toollog", tool.id));
                             if busy || w::disclosure(ui, id, "Log", &format!("{} lines", log.len())) {
@@ -290,12 +284,9 @@ fn models(ui: &mut Ui, s: &mut State) {
                 if kind == AgentKind::Local && ui.data_mut(|d| d.remove_temp::<bool>(Id::new("scroll-local-models"))).unwrap_or(false) { er.scroll_to_me(Some(egui::Align::TOP)); }
                 ui.add_space(6.0);
                 for a in list {
-                    egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    egui::Frame::new().fill(RAISED).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            w::agent_glyph(ui, &a.family, 26.0);
-                            let avail = ui.available_width() - 230.0;
-                            ui.allocate_ui_with_layout(vec2(avail, 10.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        w::item(ui, ("model", &a.id), s, 32.0, f32::INFINITY, None, |ui, r| views::provider_mark(ui.painter(), r, &a.family), |ui, s| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.horizontal(|ui| {
                                     w::text(ui, a.short_name(), t::ui_m(12.5), if a.available { TEXT } else { TEXT4 });
@@ -308,14 +299,12 @@ fn models(ui: &mut Ui, s: &mut State) {
                                 w::trunc(ui, sub, t::mono(9.0), TEXT3);
                                 if let Some(n) = a.status_note.as_ref().or(a.detail.as_ref()) { w::wrap(ui, n, t::ui(10.5), TEXT4); }
                                 if a.kind == AgentKind::Local { assessment_line(ui, s, &a.id); }
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            }, |ui, s| {
                                 if a.available {
                                     if w::quiet_small(ui, "Probe", TEXT2, true).on_hover_text("Send a one-line test prompt").clicked() { s.probe(&a); }
                                     if default.as_deref() != Some(a.id.as_str()) && w::quiet_small(ui, "Make default", TEXT, true).clicked() { s.settings.default_agent_id = Some(a.id.clone()); }
                                 }
                             });
-                        });
                     });
                     ui.add_space(6.0);
                 }
@@ -328,7 +317,7 @@ fn usage(ui: &mut Ui, s: &mut State) {
     s.load_usage();
     egui::ScrollArea::vertical().id_salt("usage").auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 14, bottom: 24 }).show(ui, |ui| {
-            ui.set_width(ui.available_width().min(980.0));
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.allocate_ui(vec2(ui.available_width() - 110.0, 10.0), |ui| {
                     w::wrap(ui, "Limits come from the CLIs themselves: Tensile asks Claude Code, Codex and Grok Build each time it opens, and they report again during runs. Tokens and cost are what Tensile measured, for every model.", t::ui(12.0), TEXT3);

@@ -12,7 +12,7 @@ use tensile_core::RunStatus;
 pub fn show(ui: &mut Ui, s: &mut State) {
     let threads = if s.workspace.is_some() { s.threads() } else { vec![] };
     w::drag_strip(ui, 30.0);
-    egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 14, top: 0, bottom: 12 }).show(ui, |ui| {
+    egui::Frame::new().inner_margin(egui::Margin { left: super::SIDE, right: super::SIDE, top: 0, bottom: 12 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 9.0;
             w::logomark(ui, 34.0);
@@ -28,16 +28,16 @@ pub fn show(ui: &mut Ui, s: &mut State) {
         // Drawn first so it lies under the labels, placed once the rows know which is active.
         let mark = ui.painter().add(egui::Shape::Noop);
         ui.data_mut(|d| d.insert_temp(Id::new("nav-active"), Rect::NOTHING));
-        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 7.0 * ROW + 6.0));
+        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 8.0 * ROW + 7.0));
         let lens = Dock::over(ui, s, Id::new("nav-lens"), area);
         let active = s.section == Section::Home && s.selected_thread.is_none();
         if row(ui, &lens, Ic::Pen, "New chat", active, false, Some("⌘T"), None).clicked() { s.new_chat(); }
-        for sec in [Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud] { nav_row(ui, s, &lens, sec); }
+        for sec in [Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud, Section::Video] { nav_row(ui, s, &lens, sec); }
         nav_mark(ui, mark, &lens);
     });
 
-    egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 10, top: 10, bottom: 4 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
+    egui::Frame::new().inner_margin(egui::Margin { left: super::SIDE, right: super::SIDE - 5, top: 8, bottom: 2 }).show(ui, |ui| {
+        w::bar(ui, 28.0, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             w::text(ui, "Chats", t::ui_m(10.5), TEXT4);
             if let Some(ws) = &s.workspace {
@@ -46,8 +46,8 @@ pub fn show(ui: &mut Ui, s: &mut State) {
                 w::trunc(ui, name, t::ui(10.5), TEXT4).on_hover_text(bridge::tilde(&ws.to_string_lossy()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, Ic::Clone, 22.0, false).on_hover_text("Clone a GitHub repo  ⌘⇧O").clicked() { s.show_clone = true; }
-                if icons::button(ui, Ic::Folder, 22.0, false).on_hover_text("Open folder  ⌘O").clicked() { s.choose_workspace(); }
+                if icons::button(ui, Ic::Clone, 28.0, false).on_hover_text("Clone a GitHub repo  ⌘⇧O").clicked() { s.show_clone = true; }
+                if icons::button(ui, Ic::Folder, 28.0, false).on_hover_text("Open folder  ⌘O").clicked() { s.choose_workspace(); }
             });
         });
     });
@@ -55,23 +55,23 @@ pub fn show(ui: &mut Ui, s: &mut State) {
     // Footer first (a bottom panel inside the sidebar) so the chat list fills what is left.
     egui::TopBottomPanel::bottom("sidebar-footer").frame(egui::Frame::new().fill(SHELL)).show_separator_line(false).show_inside(ui, |ui| {
         if s.upd.visible() {
-            egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 0 }).show(ui, |ui| crate::views::update::sidebar_card(ui, s));
+            egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 10, bottom: 0 }).show(ui, |ui| crate::views::update::sidebar_card(ui, s));
         }
         if !s.outdated_clis().is_empty() {
-            egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 0 }).show(ui, |ui| cli_updates_card(ui, s));
+            egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 10, bottom: 0 }).show(ui, |ui| cli_updates_card(ui, s));
         }
-        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: super::SIDE - 6, top: 8, bottom: 8 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let avail = ui.available_width() - 32.0;
-                ui.allocate_ui(vec2(avail, 36.0), |ui| account_row(ui, s));
-                if icons::button(ui, Ic::Gear, 30.0, s.section == Section::Settings).on_hover_text("Settings  ⌘,").clicked() { s.section = Section::Settings; }
+                let avail = ui.available_width() - 34.0;
+                ui.allocate_ui(vec2(avail, 40.0), |ui| account_row(ui, s));
+                if icons::button(ui, Ic::Gear, 32.0, s.section == Section::Settings).on_hover_text("Settings  ⌘,").clicked() { s.section = Section::Settings; }
             });
         });
     });
     {
         if s.workspace.is_none() {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 4)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(super::SIDE, 4)).show(ui, |ui| {
                 w::wrap(ui, "Open a project to start chatting with an agent in it.", t::ui(11.5), TEXT3);
                 ui.add_space(8.0);
                 if w::quiet(ui, "Open folder…", TEXT, true).clicked() { s.choose_workspace(); }
@@ -83,12 +83,12 @@ pub fn show(ui: &mut Ui, s: &mut State) {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for p in recents {
                         let name = std::path::Path::new(&p).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(p.clone());
-                        if row(ui, &Dock::OFF, Ic::Folder, &name, false, false, None, None).on_hover_text(bridge::tilde(&p)).clicked() { let p: std::path::PathBuf = p.into(); s.later(move |s| s.open_workspace(p)); }
+                        if ui.scope_builder(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap().expand2(vec2(super::ROW_PAD as f32, 0.0))), |ui| row(ui, &Dock::OFF, Ic::Folder, &name, false, false, None, None)).inner.on_hover_text(bridge::tilde(&p)).clicked() { let p: std::path::PathBuf = p.into(); s.later(move |s| s.open_workspace(p)); }
                     }
                 }
             });
         } else if threads.is_empty() {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 4)).show(ui, |ui| { w::text(ui, "No chats in this project yet.", t::ui(11.5), TEXT4); });
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(super::SIDE, 4)).show(ui, |ui| { w::text(ui, "No chats in this project yet.", t::ui(11.5), TEXT4); });
         } else {
             egui::ScrollArea::vertical().id_salt("threads").auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 }).show(ui, |ui| {
@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, s: &mut State) {
 }
 
 /// Height of a sidebar row.
-const ROW: f32 = 30.0;
+const ROW: f32 = 32.0;
 
 /// Dock magnification for a column of rows: the ones near the pointer grow, the rest make room. Rows keep their
 /// places for clicks; only where they are drawn changes.
@@ -136,8 +136,8 @@ fn row(ui: &mut Ui, lens: &Dock, ic: Ic, label: &str, active: bool, disabled: bo
     let p = ui.painter();
     if resp.hovered() && !disabled && !active { p.rect_filled(rect, CornerRadius::same(10), RAISED); }
     let fg = if disabled { TEXT4 } else if active { TEXT } else { TEXT2 };
-    icons::at(p, pos2(rect.left() + 16.0 + 7.0 * (k - 1.0), rect.center().y), 15.0 * k, ic, fg);
-    w::scaled_text(p, pos2(rect.left() + 33.0 + 15.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.5) } else { t::ui(12.5) }, fg, 1.0 + 0.7 * (k - 1.0));
+    icons::at(p, pos2(rect.left() + 19.0 + 8.0 * (k - 1.0), rect.center().y), 18.0 * k, ic, fg);
+    w::scaled_text(p, pos2(rect.left() + 38.0 + 17.0 * (k - 1.0), rect.center().y), label, if active { t::ui_m(12.5) } else { t::ui(12.5) }, fg, 1.0 + 0.7 * (k - 1.0));
     if let Some(b) = badge { p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, b, t::mono_m(9.0), TEXT3); }
     else if let Some(k) = shortcut { if resp.hovered() || active { p.text(pos2(rect.right() - 10.0, rect.center().y), Align2::RIGHT_CENTER, k, t::mono(9.5), TEXT4); } }
     if resp.hovered() && !disabled { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -148,7 +148,7 @@ fn row(ui: &mut Ui, lens: &Dock, ic: Ic, label: &str, active: bool, disabled: bo
 /// CLI is the usual reason its model list is out of date.
 fn cli_updates_card(ui: &mut Ui, s: &mut State) {
     let list = s.outdated_clis();
-    egui::Frame::new().fill(RAISED2).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin { left: 12, right: 8, top: 9, bottom: 9 }).show(ui, |ui| {
+    egui::Frame::new().fill(RAISED2).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 5.0;
         w::text(ui, if list.len() == 1 { "CLI update available".to_string() } else { format!("{} CLI updates available", list.len()) }, t::ui_m(11.5), TEXT);
@@ -194,10 +194,11 @@ fn nav_row(ui: &mut Ui, s: &mut State, lens: &Dock, sec: Section) {
     let active = s.section == sec;
     let disabled = sec.needs_project() && s.workspace.is_none();
     let badge = match sec { Section::Changes => s.git_status.as_ref().map(|g| g.files.len()).unwrap_or(0), Section::Runs => s.live_runs(), _ => 0 };
-    let ic = match sec { Section::Changes => Ic::Diff, Section::Pulls => Ic::PullRequest, Section::Runs => Ic::Runs, Section::Library => Ic::Library, Section::Connectors => Ic::Plug, Section::Cloud => Ic::Phone, Section::Settings => Ic::Gear, Section::Home => Ic::Home };
+    let ic = match sec { Section::Changes => Ic::Diff, Section::Pulls => Ic::PullRequest, Section::Runs => Ic::Runs, Section::Library => Ic::Library, Section::Connectors => Ic::Plug, Section::Cloud => Ic::Phone, Section::Video => Ic::Film, Section::Settings => Ic::Gear, Section::Home => Ic::Home };
     let b = (badge > 0).then(|| if badge > 99 { "99+".to_string() } else { badge.to_string() });
     let resp = row(ui, lens, ic, sec.title(), active, disabled, Some(sec.shortcut()), b);
     if resp.on_hover_text(format!("{}  {}", sec.title(), sec.shortcut())).clicked() && !disabled {
+        if sec == Section::Video { return s.open_video(); }
         if sec == Section::Cloud && s.section != Section::Cloud { s.cloud_refresh(); }
         s.section = sec;
     }
@@ -207,12 +208,12 @@ fn nav_row(ui: &mut Ui, s: &mut State, lens: &Dock, sec: Section) {
 /// When this Mac is not linked yet it invites you to link it instead.
 fn account_row(ui: &mut Ui, s: &mut State) {
     let account = s.cloud.account.clone();
-    let h = 36.0;
+    let h = 40.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let active = s.section == Section::Cloud;
     let p = ui.painter().clone();
     if active || resp.hovered() { p.rect_filled(rect, soft(h, 10.0), if active { RAISED2 } else { RAISED }); }
-    let av = egui::Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 11.0), vec2(22.0, 22.0));
+    let av = egui::Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 12.0), vec2(24.0, 24.0));
     match &account {
         Some(acc) => {
             // The real GitHub avatar when it has loaded; the login's initial on a warm tile until then (or if it
@@ -220,7 +221,7 @@ fn account_row(ui: &mut Ui, s: &mut State) {
             let photo = acc.user.avatar_url.as_deref().filter(|u| !u.is_empty())
                 .and_then(|u| crate::media::avatar(ui.ctx(), &s.bg.rt, u)).and_then(|r| r.ok());
             if let Some(tex) = photo {
-                egui::Image::new(&tex).corner_radius(CornerRadius::same(11)).paint_at(ui, av);
+                egui::Image::new(&tex).corner_radius(CornerRadius::same(12)).paint_at(ui, av);
             } else {
                 let initial = acc.user.login.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
                 p.rect_filled(av, soft(22.0, 26.0), mix(BASE, WARM, 0.18));
@@ -234,7 +235,7 @@ fn account_row(ui: &mut Ui, s: &mut State) {
         }
         None => {
             p.rect_filled(av, soft(22.0, 26.0), RAISED2);
-            icons::at(&p, av.center(), 12.0, Ic::Phone, TEXT3);
+            icons::at(&p, av.center(), 16.0, Ic::Phone, TEXT3);
             p.text(pos2(av.right() + 9.0, rect.center().y - 6.0), Align2::LEFT_CENTER, "Not signed in", t::ui_m(11.5), TEXT2);
             p.text(pos2(av.right() + 9.0, rect.center().y + 7.0), Align2::LEFT_CENTER, "Use this Mac from your iPhone", t::mono(9.0), TEXT4);
         }
@@ -270,18 +271,18 @@ fn chat(ui: &mut Ui, s: &mut State, board: &tensile_core::board::Board, th: &Thr
 
 /// A chat that hasn't started yet. A click shows all that waits.
 fn waiting_row(ui: &mut Ui, s: &mut State, board: &tensile_core::board::Board, q: &tensile_core::board::Waiting, indent: f32) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     if resp.hovered() { ui.painter().rect_filled(rect, CornerRadius::same(8), RAISED); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     let x = rect.left() + 10.0 + indent;
-    icons::at(ui.painter(), pos2(x + 6.0, rect.center().y), 11.0, Ic::Clock, if q.held.is_some() { AMBER } else { TEXT4 });
+    icons::at(ui.painter(), pos2(x + 7.0, rect.center().y), 15.0, Ic::Clock, if q.held.is_some() { AMBER } else { TEXT4 });
     let g = {
         let mut job = w::job(&crate::flow::first_line(&q.prompt), t::ui(12.0), TEXT3, 0.0);
-        job.wrap.max_width = rect.right() - x - 28.0;
+        job.wrap.max_width = rect.right() - x - 32.0;
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    ui.painter().galley(pos2(x + 18.0, rect.center().y - g.size().y / 2.0), g, TEXT3);
+    ui.painter().galley(pos2(x + 22.0, rect.center().y - g.size().y / 2.0), g, TEXT3);
     let after = s.chat_name(&q.after).unwrap_or_else(|| "the chat before it".into());
     let resp = resp.on_hover_text(match &q.held { Some(why) => format!("{}\n\nWaiting: \"{after}\" {why}.", q.prompt), None => format!("{}\n\nStarts by itself when \"{after}\" is done.", q.prompt) });
     if resp.clicked() { s.ov.tasks = true; }
@@ -315,9 +316,9 @@ fn thread_row(ui: &mut Ui, s: &mut State, th: &ThreadInfo) {
     if th.live {
         let live_run = th.runs.iter().rev().filter_map(|i| s.runs.get(*i)).find(|r| r.status.is_active()).unwrap_or(&last);
         let state = crate::bridge::g("orbs::OrbState::for_run", || w::OrbState::for_run(live_run)).unwrap_or(w::OrbState::Working);
-        w::paint_orb(ui, egui::Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(14.0, 14.0)), state, Some(agent_color(&last.agent.family)));
+        w::paint_orb(ui, egui::Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(16.0, 16.0)), state, Some(agent_color(&last.agent.family)));
     } else if th.pending.is_some() {
-        p.circle_filled(pos2(rect.right() - 13.0, rect.center().y), 3.5, AMBER);
+        p.circle_filled(pos2(rect.right() - 14.0, rect.center().y), 4.0, AMBER);
     }
     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     if resp.dragged() {

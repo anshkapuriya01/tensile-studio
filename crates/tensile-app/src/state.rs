@@ -15,17 +15,17 @@ use tc::skills::SkillCategory;
 use tc::{AgentDescriptor, AgentKind, Attachment, AttachmentKind, Backend, ChatTurn, FileChangeKind, FollowUpKind, PermissionMode, PromptMode, Run, RunKind, RunStatus, Skill};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Section { Home, Changes, Pulls, Runs, Library, Connectors, Cloud, Settings }
+pub enum Section { Home, Changes, Pulls, Runs, Library, Connectors, Cloud, Video, Settings }
 impl Section {
-    pub const NAV: [Section; 7] = [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud];
+    pub const NAV: [Section; 8] = [Section::Home, Section::Changes, Section::Pulls, Section::Runs, Section::Library, Section::Connectors, Section::Cloud, Section::Video];
     pub fn title(self) -> &'static str {
-        match self { Section::Home => "Home", Section::Changes => "Changes", Section::Pulls => "Pull requests", Section::Runs => "Runs", Section::Library => "Library", Section::Connectors => "Connectors", Section::Cloud => "Cloud connect", Section::Settings => "Settings" }
+        match self { Section::Home => "Home", Section::Changes => "Changes", Section::Pulls => "Pull requests", Section::Runs => "Runs", Section::Library => "Library", Section::Connectors => "Connectors", Section::Cloud => "Cloud connect", Section::Video => "Video Editing", Section::Settings => "Settings" }
     }
     pub fn glyph(self) -> &'static str {
-        match self { Section::Home => "⌂", Section::Changes => "±", Section::Pulls => "⇄", Section::Runs => "≋", Section::Library => "▤", Section::Connectors => "⧉", Section::Cloud => "◎", Section::Settings => "⚙" }
+        match self { Section::Home => "⌂", Section::Changes => "±", Section::Pulls => "⇄", Section::Runs => "≋", Section::Library => "▤", Section::Connectors => "⧉", Section::Cloud => "◎", Section::Video => "🎬", Section::Settings => "⚙" }
     }
     pub fn shortcut(self) -> &'static str {
-        match self { Section::Home => "⌘1", Section::Changes => "⌘2", Section::Pulls => "⌘3", Section::Runs => "⌘4", Section::Library => "⌘5", Section::Connectors => "⌘6", Section::Cloud => "⌘7", Section::Settings => "⌘," }
+        match self { Section::Home => "⌘1", Section::Changes => "⌘2", Section::Pulls => "⌘3", Section::Runs => "⌘4", Section::Library => "⌘5", Section::Connectors => "⌘6", Section::Cloud => "⌘7", Section::Video => "⌘8", Section::Settings => "⌘," }
     }
     pub fn needs_project(self) -> bool { matches!(self, Section::Changes | Section::Pulls | Section::Runs) }
 }
@@ -285,6 +285,7 @@ pub struct State {
     pub cloud: crate::cloud::CloudState,
     /// The Connectors screen.
     pub mcp: crate::views::connectors::Model,
+    pub video: crate::video::Video,
     /// When a clipboard paste was last turned into attachments (so the key release doesn't attach it twice).
     pub paste_handled: Option<Instant>,
     /// The terminal drawer under the open screen (⌘J), and whether it should take keyboard focus this frame.
@@ -331,7 +332,7 @@ impl State {
             run_tab: RunTab::Overview, runs_filter: 0, raw_filter: 0, fonts_loaded: 0, settings_loaded_for_view: false,
             ov: Default::default(), pr: Default::default(), sug: Default::default(), quotas: vec![], quotas_loading: false, preview_meta: None,
             assessments: None, assessing: false,
-            rename: None, pending_after_compact: HashMap::new(), keep_full: HashSet::new(), upd: Default::default(), cloud: Default::default(), mcp: Default::default(), paste_handled: None,
+            rename: None, pending_after_compact: HashMap::new(), keep_full: HashSet::new(), upd: Default::default(), cloud: Default::default(), mcp: Default::default(), video: Default::default(), paste_handled: None,
             terminal: crate::terminal::TerminalPanel::new(), show_terminal: false, terminal_focus: false,
             away: HashMap::new(), viewer: None, quotas_live_at: None,
             usage_range: tc::usage::Granularity::Days, usage_entries: None, settings_page: 0, was_focused: true,
@@ -392,6 +393,7 @@ impl State {
     pub fn shutdown(&mut self) {
         self.install_update_on_quit();
         self.terminal.shutdown();
+        self.video.quit();
         tc::mcp::shutdown();
         for (_, c) in self.cancels.drain() { let _ = c.send(()); }
         for d in self.dev.values_mut() { if let Some(s) = d.stop.take() { let _ = s.send(()); } }

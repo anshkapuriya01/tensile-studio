@@ -251,14 +251,14 @@ pub fn show(ui: &Ui, s: &mut State, list: &[Item], text: &mut String, input: Id,
                     let p = ui.painter();
                     if i == at { p.rect_filled(rect, CornerRadius::same(8), LIFT); }
                     let mark = pos2(rect.left() + 18.0, rect.center().y);
-                    match &it.family { Some(f) => views::provider_mark(p, Rect::from_center_size(mark, vec2(18.0, 18.0)), f), None => icons::at(p, mark, 14.0, it.ic, if i == at { TEXT } else { TEXT3 }) }
+                    match &it.family { Some(f) => views::provider_mark(p, Rect::from_center_size(mark, vec2(20.0, 20.0)), f), None => icons::at(p, mark, 18.0, it.ic, if i == at { TEXT } else { TEXT3 }) }
                     let line = |ui: &Ui, words: &str, font, color, wide: f32| { let mut j = w::job(words, font, color, 0.0); j.wrap.max_width = wide.max(30.0); j.wrap.max_rows = 1; j.wrap.break_anywhere = true; ui.fonts_mut(|f| f.layout_job(j)) };
                     let name = line(ui, &it.title, t::ui_m(12.5), TEXT, rect.width() * 0.52);
                     let from = (rect.left() + 38.0 + name.size().x + 14.0).max(rect.left() + 190.0);
                     let help = line(ui, &it.help, t::ui(11.5), TEXT4, rect.right() - from - if it.on { 30.0 } else { 10.0 });
                     p.galley(pos2(rect.left() + 38.0, rect.center().y - name.size().y / 2.0), name, TEXT);
                     p.galley(pos2(from, rect.center().y - help.size().y / 2.0), help, TEXT4);
-                    if it.on { icons::at(p, pos2(rect.right() - 15.0, rect.center().y), 12.0, Ic::Check, TEXT); }
+                    if it.on { icons::at(p, pos2(rect.right() - 17.0, rect.center().y), 16.0, Ic::Check, TEXT); }
                     if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); if moved { ui.data_mut(|d| d.insert_temp(id, i)); } }
                     if resp.clicked() { hit = Some(it.act.clone()); }
                 }

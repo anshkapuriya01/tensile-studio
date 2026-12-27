@@ -1,0 +1,133 @@
+.thread-picker,
+.thread-picker button,
+.batch-selection,
+.batch-selection button,
+.batch-results button,
+.job-handoff {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.thread-picker {
+  margin-left: 8px;
+  flex: 0 1 auto;
+  gap: 1px;
+}
+.thread-picker :is(.new-thread, .pick-thread) {
+  flex: none;
+}
+/* The video's name keeps its room. Tabs scroll once they run out. */
+.window-title:has(+ .thread-picker .thread-tabs) {
+  flex-shrink: 0;
+  max-width: 32vw;
+}
+.thread-tabs {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  --before: 0px;
+  --after: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--before),
+    black calc(100% - var(--after)),
+    transparent
+  );
+}
+.thread-tabs[data-before] {
+  --before: 22px;
+}
+.thread-tabs[data-after] {
+  --after: 22px;
+}
+.thread-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.thread-picker .thread-tab {
+  height: 30px;
+  padding: 0 11px;
+  flex: none;
+  max-width: 168px;
+  border-radius: 16px;
+  scroll-margin-inline: 24px;
+}
+.thread-tab svg {
+  flex: none;
+}
+.thread-tab .spinner {
+  width: 11px;
+  height: 11px;
+}
+.thread-picker .thread-tab[aria-current] {
+  color: var(--ink);
+  background: var(--pressed);
+}
+.thread-tab span,
+.batch-results button span,
+.job-handoff span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.thread-picker button:hover,
+.batch-selection button:hover,
+.batch-results button:hover {
+  color: var(--ink);
+}
+.thread-empty {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--muted);
+  max-width: 268px;
+  margin: min(16vh, 130px) auto 20px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.thread-empty strong {
+  color: var(--ink);
+  font-weight: 540;
+  font-size: 16px;
+}
+.batch-selection {
+  padding-bottom: 8px;
+  gap: 10px;
+}
+.batch-results {
+  margin: -12px 0 20px;
+}
+.batch-selection button,
+.batch-results button {
+  max-width: 100%;
+  background: var(--token);
+  padding: 5px 10px;
+  border-radius: 15px;
+}
+.job-handoff button {
+  margin-left: auto;
+  flex: none;
+}
+.rename-thread {
+  flex: none;
+  width: 180px;
+  height: 30px;
+  font-weight: 500;
+  padding-inline: 8px;
+  color: var(--ink);
+  border-radius: 16px;
+  background: var(--token);
+}
+
+.chat > small.handoff {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}

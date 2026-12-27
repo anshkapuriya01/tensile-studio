@@ -21,38 +21,37 @@ fn when(ms: i64) -> String {
 /// The "Cloud connect" section (sidebar, ⌘7): the whole of Tensile Cloud on one page.
 pub fn show(ui: &mut Ui, s: &mut State) {
     let (line, kind) = cloud::status_line(s);
-    crate::views::page_header(ui, "Cloud connect", Some(&line), |ui| {
-        let (dot, dot_resp) = ui.allocate_exact_size(vec2(12.0, 26.0), Sense::hover());
+    crate::views::page_header(ui, s, "Cloud connect", Some(&line), |ui, s| {
+        ui.add_space(-6.0); // the icon, not its box, ends on the page's edge
+        if w::icon(ui, "⟳", 32.0, false).on_hover_text("Check the plan and connection again").clicked() { s.cloud_refresh(); }
+        let (dot, dot_resp) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
         ui.painter().circle_filled(dot.center(), 4.0, kind_color(kind));
         dot_resp.on_hover_text(line.clone());
-        if w::icon(ui, "⟳", 26.0, false).on_hover_text("Check the plan and connection again").clicked() { s.cloud_refresh(); }
     });
     egui::ScrollArea::vertical().id_salt("cloud-page").auto_shrink([false, false]).show(ui, |ui| {
-        w::centered(ui, 820.0, 28.0, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: crate::views::EDGE, right: crate::views::EDGE, top: 0, bottom: 0 }).show(ui, |ui| {
+            ui.set_width(ui.available_width().min(940.0));
             ui.add_space(18.0);
             ui.spacing_mut().item_spacing.y = 14.0;
             w::label(ui, "This Mac");
             w::card(ui, 18, |ui| { ui.spacing_mut().item_spacing.y = 12.0; section(ui, s); });
             w::label(ui, "What you reach from a browser or your phone");
             w::card(ui, 18, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                for (glyph, title, body) in [
-                    ("◷", "Your chats", "Open any chat of any project on this Mac, send a message and watch the agent work."),
-                    ("≋", "Live runs", "Every tool call, the answer as it arrives, tokens and cost. Stop a run from anywhere."),
-                    ("▥", "Project files", "Browse and preview files of the projects you have opened here. Nothing outside them."),
-                    ("⌘", "Terminal", "A shell on this Mac, as you. It stays off for every browser until you turn \u{201c}Allow terminal\u{201d} on."),
+                ui.spacing_mut().item_spacing.y = 12.0;
+                for (ic, title, body) in [
+                    (crate::icons::Ic::Chat, "Your chats", "Open any chat of any project on this Mac, send a message and watch the agent work."),
+                    (crate::icons::Ic::Runs, "Live runs", "Every tool call, the answer as it arrives, tokens and cost. Stop a run from anywhere."),
+                    (crate::icons::Ic::Folder, "Project files", "Browse and preview files of the projects you have opened here. Nothing outside them."),
+                    (crate::icons::Ic::Terminal, "Terminal", "A shell on this Mac, as you. It stays off for every browser until you turn \u{201c}Allow terminal\u{201d} on."),
                 ] {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-                        ui.painter().rect_filled(r, soft(22.0, 26.0), RAISED2);
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, t::ui(11.0), TEXT2);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            w::text(ui, title, t::ui_m(12.0), TEXT);
-                            w::wrap(ui, body, t::ui(11.0), TEXT3);
-                        });
-                    });
+                    w::item(ui, ("cloud-reach", title), &mut (), 36.0, f32::INFINITY, None, |ui, r| {
+                        ui.painter().rect_filled(r, soft(36.0, 26.0), RAISED2);
+                        crate::icons::at(ui.painter(), r.center(), 20.0, ic, TEXT);
+                    }, |ui, _| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        w::text(ui, title, t::ui_m(12.0), TEXT);
+                        w::wrap(ui, body, t::ui(11.0), TEXT3);
+                    }, |_, _| {});
                 }
             });
             w::label(ui, "Who can reach it");
@@ -138,7 +137,7 @@ pub fn section(ui: &mut Ui, s: &mut State) {
             if me.as_ref().is_some_and(|m| m.plan.web_billing_manageable()) && w::quiet_small(ui, "Manage billing", TEXT, true).clicked() { s.cloud_manage_billing(); }
         } else if w::primary(ui, "Subscribe", me.is_some()).clicked() { s.cloud_open_billing(now); }
         if me.as_ref().is_some_and(|m| m.plan.mode == "test_mode") { w::chip(ui, "test mode", AMBER, false).on_hover_text("Dodo Payments is in test mode: use a test card; nothing is charged."); }
-        if w::icon(ui, "⟳", 24.0, false).on_hover_text("Check again").clicked() { s.cloud_refresh(); }
+        if w::icon(ui, "⟳", 30.0, false).on_hover_text("Check again").clicked() { s.cloud_refresh(); }
     });
     ui.add_space(10.0);
     let (line, k) = cloud::status_line(s);
